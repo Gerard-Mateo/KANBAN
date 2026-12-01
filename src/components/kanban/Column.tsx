@@ -26,6 +26,7 @@ export function Column({
   onCreateWithDetails,
   onTaskOpen,
   onTaskGoalStep,
+  ranks,
 }: {
   id: ColumnId;
   title: string;
@@ -39,6 +40,8 @@ export function Column({
   onTaskSelect?: ((task: Task, e: React.MouseEvent) => void) | undefined;
   onTaskOpen?: ((task: Task) => void) | undefined;
   onTaskGoalStep?: ((task: Task, delta: 1 | -1) => void) | undefined;
+  /** Posición de cada tarea en la columna completa (para el color de prioridad). */
+  ranks?: Map<string, number> | undefined;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id, data: { type: "column" } });
   const [composing, setComposing] = useState(false);
@@ -98,6 +101,7 @@ export function Column({
             <div key={task.id} data-task-id={task.id}>
               <SortableTaskCard
                 task={task}
+                rank={ranks?.get(task.id)}
                 onContextMenu={onTaskContextMenu}
                 selected={selectedIds?.has(task.id) ?? false}
                 onSelect={onTaskSelect}

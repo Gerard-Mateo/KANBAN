@@ -14,6 +14,7 @@ import {
   MeasuringStrategy,
   PointerSensor,
   closestCenter,
+  defaultDropAnimationSideEffects,
   pointerWithin,
   rectIntersection,
   useDndContext,
@@ -21,6 +22,7 @@ import {
   useSensor,
   useSensors,
   type CollisionDetection,
+  type DropAnimation,
   type DragEndEvent,
   type DragOverEvent,
   type DragStartEvent,
@@ -41,6 +43,7 @@ import {
 } from "@/lib/kanban-data";
 import { Column } from "./Column";
 import { TaskCardBody } from "./TaskCard";
+import { DragTilt } from "./DragTilt";
 import { FilterBar, type PlanFilter, type TagTone } from "./FilterBar";
 import { TaskContextMenu, type MenuState } from "./TaskContextMenu";
 import { TaskDetailsDialog } from "./TaskDetailsDialog";
@@ -85,6 +88,16 @@ const FLIP_DURATION_MS = 220;
 // El ancla se guarda en coordenadas de página (incluye el scroll) para que el
 // rectángulo siga apuntando al mismo sitio mientras la página se desplaza sola.
 type Marquee = { pageX0: number; pageY0: number; x1: number; y1: number };
+
+// Aterrizaje de la tarjeta en su hueco al soltarla: corto y con un pelín de
+// rebote, como en Trello/Linear.
+const DROP_ANIMATION: DropAnimation = {
+  duration: 260,
+  easing: "cubic-bezier(0.2, 0.9, 0.25, 1.12)",
+  sideEffects: defaultDropAnimationSideEffects({ styles: { active: { opacity: "0" } } }),
+};
+
+const setDragging = (on: boolean) => document.documentElement.classList.toggle("is-dragging", on);
 
 const EDGE = 60; // px desde el borde donde empieza el auto-scroll
 const MAX_SCROLL_SPEED = 18; // px por frame
@@ -175,6 +188,9 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [activeTask, setActiveTask] = useState<Task | null>(null);
+  // Solo una tarjeta que vuelve al tablero aterriza animada; la que se suelta
+  // en un día del calendario (o lo del calendario) desaparece al momento.
+  const [dropSlide, setDropSlide] = useState(false);
   const [query, setQuery] = useState("");
   const [tones, setTones] = useState<Set<TagTone>>(new Set());
   const [plans, setPlans] = useState<Set<PlanFilter>>(new Set());
@@ -699,6 +715,16 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
     updateMarqueeSelection(start);
   }
 
+  // Prioridad = posición en la columna completa (no en la filtrada).
+  const ranks = useMemo(
+    () =>
+      new Map<string, number>([
+        ...board.todo.map((t, i) => [t.id, i] as const),
+        ...board.doing.map((t, i) => [t.id, i] as const),
+      ]),
+    [board.todo, board.doing],
+  );
+
   const total = useMemo(() => COLUMNS.reduce((sum, c) => sum + board[c.id].length, 0), [board]);
 
   // Usa tagsForTask (no tagsFor) para que el filtro respete un tipo asignado a
@@ -756,6 +782,7 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
   }
 
   function handleDragStart(event: DragStartEvent) {
+    setDragging(true);
     const col = findColumn(board, String(event.active.id));
     if (!col) return;
     setActiveTask(board[col].find((t) => t.id === event.active.id) ?? null);
@@ -853,6 +880,8 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
 
   function handleDragEnd(event: DragEndEvent) {
     const { active, over } = event;
+    setDragging(false);
+    setDropSlide(!!activeTask && !!over && !!findColumn(board, String(over.id)));
     setActiveTask(null);
     if (!over) return;
     const activeId = String(active.id);
@@ -1415,7 +1444,11 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
             onDragStart={handleDragStart}
             onDragOver={handleDragOver}
             onDragEnd={handleDragEnd}
-            onDragCancel={() => setActiveTask(null)}
+            onDragCancel={() => {
+              setDragging(false);
+              setDropSlide(!!activeTask);
+              setActiveTask(null);
+            }}
           >
             <CalendarPage
               board={board}
@@ -1459,6 +1492,7 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
                     onTaskContextMenu={handleTaskContextMenu}
                     onTaskOpen={handleTaskOpen}
                     onTaskGoalStep={handleGoalStep}
+                    ranks={col.id === "done" ? undefined : ranks}
                   />
                 ))}
               </div>
@@ -1466,10 +1500,15 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
 
             {/* No drop animation: the card should disappear from the overlay the
             instant it's released instead of easing into the slot. */}
-            <DragOverlay dropAnimation={null} style={{ willChange: "transform" }}>
-              {!activeTask
-                ? calOverlay
-                : (() => {
+            <DragOverlay
+              dropAnimation={dropSlide ? DROP_ANIMATION : null}
+              style={{ willChange: "transform" }}
+            >
+              {!activeTask ? (
+                calOverlay && <DragTilt>{calOverlay}</DragTilt>
+              ) : (
+                <DragTilt>
+                  {(() => {
                     const groupSize =
                       selected.has(activeTask.id) && selected.size > 1 ? selected.size : 1;
                     // Las demás tarjetas del grupo viajan apiladas debajo de la de arriba.
@@ -1488,7 +1527,11 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
                           />
                         ))}
                         <div className="relative">
-                          <TaskCardBody task={activeTask} dragging />
+                          <TaskCardBody
+                            task={activeTask}
+                            rank={ranks.get(activeTask.id)}
+                            dragging
+                          />
                         </div>
                         {groupSize > 1 && (
                           <div className="absolute -top-2 -left-2 z-10 grid size-6 place-items-center rounded-full bg-primary text-[11px] font-semibold text-primary-foreground shadow-sm">
@@ -1498,6 +1541,8 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
                       </div>
                     );
                   })()}
+                </DragTilt>
+              )}
             </DragOverlay>
           </DndContext>
 
