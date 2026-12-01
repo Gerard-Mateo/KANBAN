@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -9,12 +10,10 @@ import {
 } from "react";
 import {
   DndContext,
-  DragOverlay,
   KeyboardSensor,
   MeasuringStrategy,
   PointerSensor,
   closestCenter,
-  defaultDropAnimationSideEffects,
   pointerWithin,
   rectIntersection,
   useDndContext,
@@ -22,7 +21,6 @@ import {
   useSensor,
   useSensors,
   type CollisionDetection,
-  type DropAnimation,
   type DragEndEvent,
   type DragOverEvent,
   type DragStartEvent,
@@ -42,8 +40,7 @@ import {
   type TaskGoal,
 } from "@/lib/kanban-data";
 import { Column } from "./Column";
-import { TaskCardBody } from "./TaskCard";
-import { DragTilt } from "./DragTilt";
+import { BoardDragOverlay } from "./BoardDragOverlay";
 import { FilterBar, type PlanFilter, type TagTone } from "./FilterBar";
 import { TaskContextMenu, type MenuState } from "./TaskContextMenu";
 import { TaskDetailsDialog } from "./TaskDetailsDialog";
@@ -88,14 +85,6 @@ const FLIP_DURATION_MS = 220;
 // El ancla se guarda en coordenadas de página (incluye el scroll) para que el
 // rectángulo siga apuntando al mismo sitio mientras la página se desplaza sola.
 type Marquee = { pageX0: number; pageY0: number; x1: number; y1: number };
-
-// Aterrizaje de la tarjeta en su hueco al soltarla: corto y con un pelín de
-// rebote, como en Trello/Linear.
-const DROP_ANIMATION: DropAnimation = {
-  duration: 260,
-  easing: "cubic-bezier(0.2, 0.9, 0.25, 1.12)",
-  sideEffects: defaultDropAnimationSideEffects({ styles: { active: { opacity: "0" } } }),
-};
 
 const setDragging = (on: boolean) => document.documentElement.classList.toggle("is-dragging", on);
 
@@ -187,15 +176,18 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
   const [loaded, setLoaded] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
-  const [activeTask, setActiveTask] = useState<Task | null>(null);
+  // Lo del arrastre vive en refs y en <BoardDragOverlay>: guardarlo en el
+  // estado del tablero lo repintaba entero al agarrar y al soltar (el tirón).
+  const draggingCard = useRef(false);
   // Solo una tarjeta que vuelve al tablero aterriza animada; la que se suelta
   // en un día del calendario (o lo del calendario) desaparece al momento.
-  const [dropSlide, setDropSlide] = useState(false);
+  const dropSlide = useRef(false);
   const [query, setQuery] = useState("");
   const [tones, setTones] = useState<Set<TagTone>>(new Set());
   const [plans, setPlans] = useState<Set<PlanFilter>>(new Set());
-  // Lo que el calendario quiere ver "en vuelo" mientras arrastra algo suyo.
-  const [calOverlay, setCalOverlay] = useState<ReactNode>(null);
+  // Lo que el calendario quiere ver "en vuelo"; lo pinta <BoardDragOverlay>.
+  const calOverlayApi = useRef<((node: ReactNode) => void) | null>(null);
+  const handleCalOverlay = useCallback((node: ReactNode) => calOverlayApi.current?.(node), []);
   const [menu, setMenu] = useState<MenuState>(null);
   const [detailsId, setDetailsId] = useState<string | null>(null);
   // Tarea que se está redefiniendo; `reopen` vuelve a sus detalles al terminar.
@@ -725,6 +717,18 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
     [board.todo, board.doing],
   );
 
+  // El calendario se repinta en segundo plano tras cada cambio del tablero:
+  // así soltar una tarjeta no espera a que se recalcule el calendario entero.
+  const calendarBoard = useDeferredValue(board);
+  // Callbacks estables para que el calendario (memoizado) no se repinte cuando
+  // solo cambia el estado del arrastre.
+  const latest = useRef({
+    toggleTaskDone: (_id: string) => {},
+    startPomodoro: (_id: string) => {},
+  });
+  const stableToggleDone = useCallback((id: string) => latest.current.toggleTaskDone(id), []);
+  const stableStartPomodoro = useCallback((id: string) => latest.current.startPomodoro(id), []);
+
   const total = useMemo(() => COLUMNS.reduce((sum, c) => sum + board[c.id].length, 0), [board]);
 
   // Usa tagsForTask (no tagsFor) para que el filtro respete un tipo asignado a
@@ -784,8 +788,7 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
   function handleDragStart(event: DragStartEvent) {
     setDragging(true);
     const col = findColumn(board, String(event.active.id));
-    if (!col) return;
-    setActiveTask(board[col].find((t) => t.id === event.active.id) ?? null);
+    draggingCard.current = !!col;
   }
 
   // --- Animación de grupo (FLIP) para las tarjetas seleccionadas que no son la
@@ -881,8 +884,8 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
   function handleDragEnd(event: DragEndEvent) {
     const { active, over } = event;
     setDragging(false);
-    setDropSlide(!!activeTask && !!over && !!findColumn(board, String(over.id)));
-    setActiveTask(null);
+    dropSlide.current = draggingCard.current && !!over && !!findColumn(board, String(over.id));
+    draggingCard.current = false;
     if (!over) return;
     const activeId = String(active.id);
     const from = findColumn(board, activeId);
@@ -1231,6 +1234,10 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
   }
 
   // Casilla del calendario: la tarea pasa a Hecho o vuelve de donde vino.
+  latest.current = {
+    toggleTaskDone: (id) => toggleTaskDone(id),
+    startPomodoro: (id) => void startPomodoro(id),
+  };
   function toggleTaskDone(id: string) {
     const found = findTask(id);
     if (!found) return;
@@ -1446,19 +1453,19 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
             onDragEnd={handleDragEnd}
             onDragCancel={() => {
               setDragging(false);
-              setDropSlide(!!activeTask);
-              setActiveTask(null);
+              dropSlide.current = draggingCard.current;
+              draggingCard.current = false;
             }}
           >
             <CalendarPage
-              board={board}
+              board={calendarBoard}
               active={tab === "board"}
               boardSelected={selected}
-              onOverlay={setCalOverlay}
+              onOverlay={handleCalOverlay}
               onSetDays={handleSetDays}
               onOpenTask={setDetailsId}
-              onToggleDone={toggleTaskDone}
-              onStartPomodoro={(id) => void startPomodoro(id)}
+              onToggleDone={stableToggleDone}
+              onStartPomodoro={stableStartPomodoro}
               onSetDayOrder={handleSetDayOrder}
             />
 
@@ -1498,52 +1505,13 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
               </div>
             </PoolZone>
 
-            {/* No drop animation: the card should disappear from the overlay the
-            instant it's released instead of easing into the slot. */}
-            <DragOverlay
-              dropAnimation={dropSlide ? DROP_ANIMATION : null}
-              style={{ willChange: "transform" }}
-            >
-              {!activeTask ? (
-                calOverlay && <DragTilt>{calOverlay}</DragTilt>
-              ) : (
-                <DragTilt>
-                  {(() => {
-                    const groupSize =
-                      selected.has(activeTask.id) && selected.size > 1 ? selected.size : 1;
-                    // Las demás tarjetas del grupo viajan apiladas debajo de la de arriba.
-                    const layers = Math.min(groupSize - 1, 3);
-                    return (
-                      <div className="relative w-[320px] cursor-grabbing">
-                        {Array.from({ length: layers }, (_, i) => layers - i).map((depth) => (
-                          <div
-                            key={depth}
-                            aria-hidden
-                            className="absolute inset-0 rounded-lg border border-primary/40 bg-card shadow-sm"
-                            style={{
-                              transform: `translate(${depth * 4}px, ${depth * 4}px) rotate(${depth * 0.6}deg)`,
-                              opacity: 1 - depth * 0.18,
-                            }}
-                          />
-                        ))}
-                        <div className="relative">
-                          <TaskCardBody
-                            task={activeTask}
-                            rank={ranks.get(activeTask.id)}
-                            dragging
-                          />
-                        </div>
-                        {groupSize > 1 && (
-                          <div className="absolute -top-2 -left-2 z-10 grid size-6 place-items-center rounded-full bg-primary text-[11px] font-semibold text-primary-foreground shadow-sm">
-                            {groupSize}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()}
-                </DragTilt>
-              )}
-            </DragOverlay>
+            <BoardDragOverlay
+              board={board}
+              selected={selected}
+              ranks={ranks}
+              overlayApi={calOverlayApi}
+              dropSlide={dropSlide}
+            />
           </DndContext>
 
           {marquee && (

@@ -1,4 +1,5 @@
 import {
+  memo,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -127,7 +128,7 @@ const HINTS: Record<View, string> = {
 /** El calendario del planificador. Vive dentro del DndContext del tablero:
  * escucha sus arrastres con useDndMonitor y le pasa su vista "en vuelo" por
  * `onOverlay` para que haya un solo DragOverlay. */
-export function CalendarPage({
+export const CalendarPage = memo(function CalendarPage({
   board,
   active,
   boardSelected,
@@ -881,7 +882,7 @@ export function CalendarPage({
       )}
     </div>
   );
-}
+});
 
 /* --------------------------------- Semana -------------------------------- */
 
@@ -1217,7 +1218,8 @@ function DayCell({
 
 /* --------------------------------- Barras -------------------------------- */
 
-function BarBody({
+// Las barras se repintan con cada arrastre (useDraggable); su contenido no.
+const BarBody = memo(function BarBody({
   item,
   customTypes,
   height,
@@ -1234,7 +1236,7 @@ function BarBody({
   lifted?: boolean;
   continuesBefore?: boolean;
   continuesAfter?: boolean;
-  onToggleDone?: (() => void) | undefined;
+  onToggleDone?: ((taskId: string) => void) | undefined;
 }) {
   const { task, col } = item;
   const { style, accent } = barColors(task, customTypes);
@@ -1252,7 +1254,7 @@ function BarBody({
         col={col}
         accent={accent}
         size={height >= 28 ? 18 : 15}
-        onToggle={onToggleDone}
+        onToggle={onToggleDone && (() => onToggleDone(task.id))}
       />
       <span className={cn("truncate", done && "line-through opacity-60")}>
         {task.title || "(sin título)"}
@@ -1264,7 +1266,7 @@ function BarBody({
       )}
     </div>
   );
-}
+});
 
 function RunBar({
   seg,
@@ -1354,7 +1356,7 @@ function RunBar({
         detailed={view === "week"}
         continuesBefore={seg.continuesBefore}
         continuesAfter={seg.continuesAfter}
-        onToggleDone={() => onToggleDone(task.id)}
+        onToggleDone={onToggleDone}
       />
       {!unplanned && !seg.continuesBefore && (
         <span

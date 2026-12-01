@@ -446,50 +446,8 @@
   }
 }
 
-/* ---- Prioridad de las tarjetas por fila: borde degradado (y neón que gira en la primera) ---- */
-@property --prio-angle {
-  syntax: "<angle>";
-  inherits: false;
-  initial-value: 0deg;
-}
-@layer components {
-  .prio-ring,
-  .prio-glow {
-    position: absolute;
-    inset: -1.5px;
-    border-radius: inherit;
-    pointer-events: none;
-  }
-  .prio-ring {
-    padding: 1.5px;
-    -webkit-mask:
-      linear-gradient(#000 0 0) content-box,
-      linear-gradient(#000 0 0);
-    -webkit-mask-composite: xor;
-    mask:
-      linear-gradient(#000 0 0) content-box exclude,
-      linear-gradient(#000 0 0);
-  }
-  .prio-glow {
-    z-index: -1;
-    opacity: 0.5;
-  }
-  .prio-spin {
-    animation: prio-spin 4s linear infinite;
-  }
-  @keyframes prio-spin {
-    to {
-      --prio-angle: 360deg;
-    }
-  }
-  /* Mientras se arrastra, el cursor es la mano cerrada en toda la página. */
-  html.is-dragging,
-  html.is-dragging * {
-    cursor: grabbing !important;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .prio-spin {
-      animation: none;
-    }
-  }
+/* Mientras se arrastra, la mano cerrada (solo en <html>: una regla con "*"
+   obligaría a recalcular los estilos de toda la página al agarrar y soltar). */
+html.is-dragging {
+  cursor: grabbing;
 }

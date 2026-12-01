@@ -113,81 +113,33 @@ function GoalBar({
 }
 
 /** Prioridad por posición en la columna: la primera tarjeta es la más
- * importante y la más "loca" (borde neón que gira); cada fila de abajo se
- * calma un poco, hasta que a partir de la sexta ya no lleva nada. */
-const PRIORITY: {
-  ring: string;
-  glow: number;
-  tint: number;
-  spin?: boolean;
-  badge: string;
-}[] = [
-  {
-    ring: "conic-gradient(from var(--prio-angle), oklch(0.72 0.29 340), oklch(0.78 0.2 45), oklch(0.9 0.19 100), oklch(0.82 0.16 195), oklch(0.68 0.25 290), oklch(0.72 0.29 340))",
-    glow: 14,
-    tint: 0.1,
-    spin: true,
-    badge: "linear-gradient(90deg, oklch(0.7 0.28 340), oklch(0.78 0.2 45))",
-  },
-  {
-    ring: "linear-gradient(135deg, oklch(0.7 0.27 345), oklch(0.77 0.19 40))",
-    glow: 10,
-    tint: 0.07,
-    badge: "linear-gradient(90deg, oklch(0.68 0.25 350), oklch(0.75 0.19 40))",
-  },
-  {
-    ring: "linear-gradient(135deg, oklch(0.74 0.2 35), oklch(0.82 0.17 70))",
-    glow: 6,
-    tint: 0.05,
-    badge: "oklch(0.72 0.19 45)",
-  },
-  {
-    ring: "linear-gradient(135deg, oklch(0.78 0.15 65 / 0.8), oklch(0.82 0.13 85 / 0.6))",
-    glow: 0,
-    tint: 0.03,
-    badge: "oklch(0.7 0.14 70 / 0.8)",
-  },
-  {
-    ring: "linear-gradient(135deg, oklch(0.75 0.11 80 / 0.45), oklch(0.75 0.08 90 / 0.25))",
-    glow: 0,
-    tint: 0,
-    badge: "oklch(0.6 0.08 80 / 0.7)",
-  },
-];
+ * importante. Una franja fina a la izquierda que se va apagando fila a fila
+ * (hasta la quinta) y una etiqueta P1–P3 en las tres primeras. */
+const PRIORITY_HUE = "oklch(0.74 0.16 45)";
+const PRIORITY_STRENGTH = [1, 0.7, 0.5, 0.3, 0.18];
 
 function PriorityFx({ rank }: { rank: number }) {
-  const p = PRIORITY[rank];
-  if (!p) return null;
+  const strength = PRIORITY_STRENGTH[rank];
+  if (strength === undefined) return null;
   return (
     <>
-      {p.glow > 0 && (
-        <span
-          aria-hidden
-          className={cn("prio-glow", p.spin && "prio-spin")}
-          style={{ background: p.ring, filter: `blur(${p.glow}px)` }}
-        />
-      )}
       <span
         aria-hidden
-        className={cn("prio-ring", p.spin && "prio-spin")}
-        style={{ background: p.ring }}
+        className="pointer-events-none absolute inset-y-2.5 left-0 w-[3px] rounded-r-full"
+        style={{ background: PRIORITY_HUE, opacity: strength }}
       />
-      {p.tint > 0 && (
+      {rank < 3 && (
         <span
-          aria-hidden
-          className="pointer-events-none absolute inset-0 rounded-[inherit]"
+          title={`Prioridad ${rank + 1} · arrastra para cambiar el orden`}
+          className="absolute top-2 right-2.5 rounded px-1 py-px text-[10px] leading-tight font-semibold tabular-nums"
           style={{
-            background: `radial-gradient(120% 90% at 0% 0%, oklch(0.7 0.25 ${rank === 2 ? 40 : 345} / ${p.tint}), transparent 70%)`,
+            color: `color-mix(in oklch, ${PRIORITY_HUE} ${Math.round(55 + strength * 45)}%, var(--muted-foreground))`,
+            background: `color-mix(in oklch, ${PRIORITY_HUE} ${Math.round(strength * 16)}%, transparent)`,
           }}
-        />
+        >
+          P{rank + 1}
+        </span>
       )}
-      <span
-        title={`Prioridad ${rank + 1} · arrastra para cambiar el orden`}
-        className="absolute -top-2 left-3 z-10 rounded-full px-1.5 py-px text-[9px] font-bold tracking-wide text-white shadow-sm"
-        style={{ background: p.badge }}
-      >
-        #{rank + 1}
-      </span>
     </>
   );
 }
@@ -227,7 +179,14 @@ export function TaskCardBody({
       )}
       <GripVertical className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/0 transition-colors group-hover:text-muted-foreground/60" />
       <div className="min-w-0 flex-1">
-        <p className="cursor-default text-sm leading-snug text-card-foreground">{task.title}</p>
+        <p
+          className={cn(
+            "cursor-default text-sm leading-snug text-card-foreground",
+            rank !== undefined && rank < 3 && "pr-6",
+          )}
+        >
+          {task.title}
+        </p>
         <div className="mt-2 flex flex-wrap gap-1">
           {tags.map((tag) => (
             <span
@@ -263,6 +222,11 @@ export function TaskCardBody({
     </div>
   );
 }
+
+// Cada tarjeta ordenable se vuelve a pintar cuando empieza o acaba un arrastre
+// (dnd-kit avisa a todas por contexto). El cuerpo, que es lo caro, solo cuando
+// cambian sus datos: así agarrar y soltar no congelan el tablero.
+const MemoTaskCardBody = memo(TaskCardBody);
 
 function SortableTaskCardInner({
   task,
@@ -323,7 +287,12 @@ function SortableTaskCardInner({
       {...attributes}
       {...listeners}
     >
-      <TaskCardBody task={task} selected={selected ?? false} rank={rank} onGoalStep={onGoalStep} />
+      <MemoTaskCardBody
+        task={task}
+        selected={selected ?? false}
+        rank={rank}
+        onGoalStep={onGoalStep}
+      />
     </div>
   );
 }

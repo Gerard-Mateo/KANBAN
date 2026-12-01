@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useDroppable } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { Plus, X } from "lucide-react";
@@ -70,6 +70,31 @@ export function Column({
     else setComposing(true);
   }
 
+  // useDroppable repinta la columna al empezar y acabar cada arrastre; la lista
+  // se reutiliza tal cual mientras no cambien sus datos, para no reconstruir
+  // cien tarjetas en ese instante (era el tirón al agarrar).
+  const ids = useMemo(() => tasks.map((t) => t.id), [tasks]);
+  const list = useMemo(
+    () => (
+      <SortableContext items={ids} strategy={verticalListSortingStrategy}>
+        {tasks.map((task) => (
+          <div key={task.id} data-task-id={task.id}>
+            <SortableTaskCard
+              task={task}
+              rank={ranks?.get(task.id)}
+              onContextMenu={onTaskContextMenu}
+              selected={selectedIds?.has(task.id) ?? false}
+              onSelect={onTaskSelect}
+              onOpen={onTaskOpen}
+              onGoalStep={onTaskGoalStep}
+            />
+          </div>
+        ))}
+      </SortableContext>
+    ),
+    [ids, tasks, ranks, onTaskContextMenu, selectedIds, onTaskSelect, onTaskOpen, onTaskGoalStep],
+  );
+
   return (
     <section onContextMenu={openContextMenu} className="flex min-h-[60vh] flex-col">
       <header className="mb-3 flex items-center gap-2 px-1">
@@ -96,21 +121,7 @@ export function Column({
           isOver && "bg-primary/[0.06]",
         )}
       >
-        <SortableContext items={tasks.map((t) => t.id)} strategy={verticalListSortingStrategy}>
-          {tasks.map((task) => (
-            <div key={task.id} data-task-id={task.id}>
-              <SortableTaskCard
-                task={task}
-                rank={ranks?.get(task.id)}
-                onContextMenu={onTaskContextMenu}
-                selected={selectedIds?.has(task.id) ?? false}
-                onSelect={onTaskSelect}
-                onOpen={onTaskOpen}
-                onGoalStep={onTaskGoalStep}
-              />
-            </div>
-          ))}
-        </SortableContext>
+        {list}
         {composing && (
           <div className="rounded-lg border border-border bg-card p-2 shadow-sm">
             <textarea
