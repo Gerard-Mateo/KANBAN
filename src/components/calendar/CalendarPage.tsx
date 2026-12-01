@@ -1248,7 +1248,12 @@ function BarBody({
       )}
       style={{ ...style, height, boxShadow: edgeShadow(accent, !continuesBefore, !!lifted) }}
     >
-      <StatusCheck col={col} accent={accent} onToggle={onToggleDone} />
+      <StatusCheck
+        col={col}
+        accent={accent}
+        size={height >= 28 ? 18 : 15}
+        onToggle={onToggleDone}
+      />
       <span className={cn("truncate", done && "line-through opacity-60")}>
         {task.title || "(sin título)"}
       </span>
