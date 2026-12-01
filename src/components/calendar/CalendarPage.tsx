@@ -1,20 +1,21 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
-  closestCenter,
-  DndContext,
-  DragOverlay,
-  PointerSensor,
-  pointerWithin,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
+import {
+  useDndMonitor,
   useDraggable,
   useDroppable,
-  useSensor,
-  useSensors,
-  type CollisionDetection,
   type DragEndEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
 import { arrayMove } from "@dnd-kit/sortable";
-import { CalendarDays, ChevronLeft, ChevronRight, Copy, Maximize2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Copy, Maximize2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { COLUMNS, type BoardState } from "@/lib/kanban-data";
 import { useCustomTypes, type CustomType } from "@/lib/custom-types";
@@ -36,12 +37,10 @@ import {
 import {
   barColors,
   cap,
-  chipKey,
   dayAt,
   dayList,
   doneUnplanned,
   edgeShadow,
-  plannedAhead,
   runKey,
   STATUS_LABEL,
   WEEKDAYS,
@@ -49,12 +48,13 @@ import {
 } from "./calendar-ui";
 import { StatusCheck } from "./StatusCheck";
 import { DayCardBody, DayView, type OccDrag } from "./DayView";
-import { TaskTable } from "./TaskTable";
+import { isCalendarDrag } from "./calendar-dnd";
 
 type View = "month" | "week" | "day";
 type RunRef = { taskId: string; run: IsoDay[] };
 
 type DragData =
+  /** Una tarjeta del tablero de abajo que se suelta en un día. */
   | { kind: "task"; taskId: string }
   | {
       kind: "run";
@@ -75,15 +75,16 @@ type Drag = DragData & {
   width: number | null;
   /** Tramos seleccionados que se mueven juntos (incluye el arrastrado). */
   runs: RunRef[] | null;
-  /** Tareas de la lista seleccionadas que se sueltan juntas. */
+  /** Tarjetas del tablero seleccionadas que se sueltan juntas. */
   taskIds: string[] | null;
 };
 
 type Resize = { taskId: string; run: IsoDay[]; edge: "start" | "end"; base: IsoDay[] };
 type Box = { left: number; top: number; right: number; bottom: number };
 
-const VIEW_KEY = "kanban-calendar-view";
-const LIST_KEY = "kanban-calendar-list-height";
+// Claves nuevas: el planificador abre en la vista de semana por defecto.
+const VIEW_KEY = "kanban-planner-view";
+const HEIGHT_KEY = "kanban-planner-calendar-height";
 
 // Medidas de la rejilla: cabecera del día y alto de cada carril de barras.
 const SIZES = {
@@ -93,9 +94,7 @@ const SIZES = {
 const LANE_GAP = 3;
 /** Cuánto más ancho es el día enfocado que los demás en la vista de semana. */
 const FOCUS_SPAN = 2.2;
-// Lo que ocupan la cabecera de la página, los controles y la barra de la
-// lista de abajo (a lo que se suma el alto de sus filas).
-const CHROME_PX = 250;
+const MIN_HEIGHT = 220;
 const isTyping = (el: Element | null) =>
   !!el?.closest("input, textarea, select, [contenteditable='true']");
 
@@ -120,14 +119,19 @@ function byTask(runs: RunRef[]): Map<string, IsoDay[]> {
 
 const HINTS: Record<View, string> = {
   month:
-    "Clic en un día para acercarte · arrastra en vacío para seleccionar varias · estira las barras por sus bordes · Ctrl al soltar copia",
-  week: "Clic en un día para enfocarlo y en su número para abrirlo · arrastra en vacío para seleccionar varias · Supr las quita",
-  day: "Arrastra una tarea a otro día de la semana para moverla · ← → cambian de día",
+    "Arrastra tarjetas del tablero a un día · clic en un día para acercarte · estira las barras por sus bordes · Ctrl al soltar copia",
+  week: "Arrastra tarjetas del tablero a un día · suelta una barra en el tablero para quitarla · Supr quita lo seleccionado",
+  day: "Arrastra tarjetas del tablero o a otro día de la semana · ← → cambian de día",
 };
 
+/** El calendario del planificador. Vive dentro del DndContext del tablero:
+ * escucha sus arrastres con useDndMonitor y le pasa su vista "en vuelo" por
+ * `onOverlay` para que haya un solo DragOverlay. */
 export function CalendarPage({
   board,
   active,
+  boardSelected,
+  onOverlay,
   onSetDays,
   onOpenTask,
   onToggleDone,
@@ -137,6 +141,9 @@ export function CalendarPage({
   board: BoardState;
   /** Si la pestaña está a la vista (los atajos de teclado solo valen entonces). */
   active: boolean;
+  /** Tarjetas seleccionadas en el tablero: viajan juntas al soltarlas en un día. */
+  boardSelected: Set<string>;
+  onOverlay: (node: ReactNode) => void;
   /** Debe ser estable (useCallback): lo usa el estirado mientras dura. */
   onSetDays: (taskId: string, days: IsoDay[]) => void;
   onOpenTask: (taskId: string) => void;
@@ -148,7 +155,7 @@ export function CalendarPage({
 }) {
   const customTypes = useCustomTypes();
   const today = todayIso();
-  const [view, setView] = useState<View>("month");
+  const [view, setView] = useState<View>("week");
   const [anchor, setAnchor] = useState<IsoDay>(today);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
@@ -160,16 +167,17 @@ export function CalendarPage({
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [marquee, setMarquee] = useState<Box | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
-  const [listH, setListH] = useState(168);
+  /** Alto elegido para la rejilla (null = automático, según la pantalla). */
+  const [savedH, setSavedH] = useState<number | null>(null);
 
   useEffect(() => {
     try {
       const saved = localStorage.getItem(VIEW_KEY);
-      if (saved === "week" || saved === "day") setView(saved);
-      const h = Number(localStorage.getItem(LIST_KEY));
-      if (h >= 96) setListH(h);
+      if (saved === "month" || saved === "day") setView(saved);
+      const h = Number(localStorage.getItem(HEIGHT_KEY));
+      if (h >= MIN_HEIGHT) setSavedH(h);
     } catch {
-      /* sin almacenamiento: vista de mes */
+      /* sin almacenamiento: vista de semana */
     }
     const onResize = () => setViewportH(window.innerHeight);
     onResize();
@@ -177,13 +185,38 @@ export function CalendarPage({
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  function changeListHeight(h: number) {
-    setListH(h);
-    try {
-      localStorage.setItem(LIST_KEY, String(h));
-    } catch {
-      /* no pasa nada si no se recuerda */
-    }
+  // El calendario ocupa ~la mitad de la pantalla para que el tablero asome
+  // debajo; el borde de abajo se arrastra para cambiarlo.
+  const gridH = Math.max(
+    MIN_HEIGHT,
+    Math.min(savedH ?? Math.round(viewportH * 0.46), Math.round(viewportH * 0.85)),
+  );
+
+  function startHeightDrag(e: React.PointerEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    const y0 = e.clientY;
+    const h0 = gridH;
+    let last = h0;
+    const move = (ev: PointerEvent) => {
+      last = Math.round(
+        Math.min(window.innerHeight * 0.85, Math.max(MIN_HEIGHT, h0 + ev.clientY - y0)),
+      );
+      setSavedH(last);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      document.body.style.cursor = "";
+      try {
+        localStorage.setItem(HEIGHT_KEY, String(last));
+      } catch {
+        /* no pasa nada si no se recuerda */
+      }
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    document.body.style.cursor = "ns-resize";
   }
 
   function changeView(next: View) {
@@ -220,10 +253,7 @@ export function CalendarPage({
   const sizes = SIZES[grid];
   // En el mes caben tantos carriles como deja la altura de la pantalla; el
   // resto se resume en puntitos y se ve completo en la vista de semana.
-  const rowPx =
-    view === "month"
-      ? Math.max(108, (viewportH - CHROME_PX - listH) / weeks.length)
-      : Math.max(320, viewportH - CHROME_PX - listH);
+  const rowPx = view === "month" ? Math.max(84, (gridH - 28) / weeks.length) : gridH;
   const laneCap =
     view === "month"
       ? Math.max(1, Math.floor((rowPx - sizes.head - sizes.more - 6) / (sizes.lane + LANE_GAP)))
@@ -260,11 +290,6 @@ export function CalendarPage({
       ),
     [scheduled, selected],
   );
-  const selectedChips = useMemo(
-    () => items.filter((i) => selected.has(chipKey(i.task.id))).map((i) => i.task.id),
-    [items, selected],
-  );
-
   function selectClick(key: string, e: React.MouseEvent) {
     // El segundo clic de un doble clic no debe deshacer la selección.
     if (justDragged.current || e.detail > 1) return;
@@ -279,11 +304,6 @@ export function CalendarPage({
       if (prev.size === 1 && prev.has(key)) return new Set();
       return new Set([key]);
     });
-  }
-
-  /** Selección por rango (Mayús+clic en la lista). */
-  function selectKeys(keys: string[], add: boolean) {
-    setSelected((prev) => new Set([...(add ? prev : []), ...keys]));
   }
 
   function removeRuns(runs: RunRef[]) {
@@ -402,8 +422,9 @@ export function CalendarPage({
   onKey.current = (e) => {
     if (isTyping(document.activeElement) || document.querySelector("[role='dialog']")) return;
     if (e.ctrlKey || e.metaKey || e.altKey || resize) return;
+    // Solo Supr: Retroceso es de la búsqueda al vuelo del tablero de abajo.
     if (e.key === "Escape") setSelected(new Set());
-    else if ((e.key === "Delete" || e.key === "Backspace") && selectedRuns.length > 0) {
+    else if (e.key === "Delete" && selectedRuns.length > 0) {
       e.preventDefault();
       removeRuns(selectedRuns);
       setSelected(new Set());
@@ -420,29 +441,6 @@ export function CalendarPage({
   }, [active]);
 
   /* ------------------------------ Arrastrar ------------------------------ */
-
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
-
-  // Las tarjetas del día son a la vez destino (para reordenarlas). Solo cuentan
-  // cuando se arrastra otra tarjeta de su mismo día y grupo; sobre la tira de
-  // la semana o la lista de abajo mandan esos.
-  const collision = useMemo<CollisionDetection>(
-    () => (args) => {
-      const data = args.active.data.current as DragData | undefined;
-      const hits = pointerWithin(args).filter((h) => !String(h.id).startsWith("occ:"));
-      if (data?.kind !== "occ") return hits;
-      const home = `day:${data.day}`;
-      const elsewhere = hits.filter((h) => h.id !== home);
-      if (elsewhere.length > 0) return elsewhere;
-      if (!hits.some((h) => h.id === home)) return [];
-      const group = args.droppableContainers.filter((c) => {
-        const d = c.data.current as Partial<OccDrag> | undefined;
-        return d?.kind === "occ" && d.group === data.group;
-      });
-      return closestCenter({ ...args, droppableContainers: group });
-    },
-    [],
-  );
 
   // Ctrl (o Cmd) al soltar copia en vez de mover; se sigue en vivo para que
   // la etiqueta "Copiar" aparezca en cuanto se pulsa.
@@ -474,7 +472,14 @@ export function CalendarPage({
   }
 
   function handleDragStart(e: DragStartEvent) {
-    const data = e.active.data.current as DragData | undefined;
+    const raw = e.active.data.current;
+    // Una tarjeta del tablero: se suelta en un día (con su selección).
+    const id = String(e.active.id);
+    const data: DragData | undefined = isCalendarDrag(raw)
+      ? (raw as DragData)
+      : byId.has(id)
+        ? { kind: "task", taskId: id }
+        : undefined;
     if (!data) return;
     const pointer = e.activatorEvent as PointerEvent;
     let grabDay: IsoDay | null = null;
@@ -497,7 +502,7 @@ export function CalendarPage({
       if (selected.has(runKey(data.taskId, data.run[0]!)) && selectedRuns.length > 1)
         runs = selectedRuns;
     } else if (data.kind === "task") {
-      if (selected.has(chipKey(data.taskId)) && selectedChips.length > 1) taskIds = selectedChips;
+      if (boardSelected.has(data.taskId) && boardSelected.size > 1) taskIds = [...boardSelected];
     } else {
       width = data.measure()?.width ?? null;
     }
@@ -525,6 +530,7 @@ export function CalendarPage({
     if (!d || !e.over) return;
     const over = String(e.over.id);
     const keep = copyRef.current;
+    // Soltar una barra o tarjeta del día sobre el tablero la quita del calendario.
     if (over === "pool") {
       if (d.kind === "run") removeRuns(d.runs ?? [{ taskId: d.taskId, run: d.run }]);
       else if (d.kind === "occ") onSetDays(d.taskId, replaceDays(daysOf(d.taskId), [d.day], []));
@@ -577,10 +583,12 @@ export function CalendarPage({
       keys.add(runKey(r.taskId, r.run[0]!));
     return keys;
   }, [drag, copy]);
-  const movingChips = useMemo(
-    () => new Set(drag?.kind === "task" ? (drag.taskIds ?? [drag.taskId]) : []),
-    [drag],
-  );
+  useDndMonitor({
+    onDragStart: handleDragStart,
+    onDragOver: (e) => setOverId(e.over ? String(e.over.id) : null),
+    onDragEnd: handleDragEnd,
+    onDragCancel: finishDrag,
+  });
 
   /* ------------------------------- Estirar ------------------------------- */
   // Los bordes de una barra se estiran a otros días como en cualquier
@@ -634,21 +642,70 @@ export function CalendarPage({
   const activeItem = drag ? byId.get(drag.taskId) : undefined;
   const groupSize = drag ? (drag.runs?.length ?? drag.taskIds?.length ?? 1) : 1;
 
+  // Lo que se ve "en vuelo" mientras se arrastra algo del calendario; las
+  // tarjetas del tablero las dibuja el propio tablero.
+  const overlay =
+    drag && activeItem && drag.kind !== "task" ? (
+      <div
+        className="relative cursor-grabbing"
+        style={drag.width ? { width: drag.width } : undefined}
+      >
+        {/* El resto del grupo viaja apilado debajo, como en el tablero. */}
+        {Array.from({ length: Math.min(groupSize - 1, 3) }, (_, i) => i + 1)
+          .reverse()
+          .map((depth) => (
+            <div
+              key={depth}
+              aria-hidden
+              className="absolute inset-0 rounded-md border border-primary/40 bg-card"
+              style={{
+                transform: `translate(${depth * 4}px, ${depth * 4}px)`,
+                opacity: 1 - depth * 0.2,
+              }}
+            />
+          ))}
+        <div className="relative">
+          {drag.kind === "occ" ? (
+            <DayCardBody item={activeItem} day={drag.day} customTypes={customTypes} lifted />
+          ) : (
+            <BarBody
+              item={activeItem}
+              customTypes={customTypes}
+              height={sizes.lane}
+              detailed={view === "week"}
+              lifted
+            />
+          )}
+        </div>
+        {groupSize > 1 && (
+          <span className="absolute -top-2 -left-2 z-10 grid size-5 place-items-center rounded-full bg-primary text-[10px] font-semibold text-primary-foreground shadow">
+            {groupSize}
+          </span>
+        )}
+        {copy && (
+          <span className="absolute -top-2.5 -right-2 z-10 inline-flex items-center gap-1 rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-foreground shadow">
+            <Copy className="size-2.5" /> Copiar
+          </span>
+        )}
+      </div>
+    ) : null;
+  const onOverlayRef = useRef(onOverlay);
+  onOverlayRef.current = onOverlay;
+  useLayoutEffect(() => {
+    onOverlayRef.current(overlay);
+    // `overlay` es nuevo en cada render: basta con lo que lo cambia.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drag, copy, activeItem, view, customTypes]);
+
   return (
     <div
       ref={rootRef}
+      data-calendar-root
       className="select-none"
       onMouseDown={handleMouseDown}
       onClick={(e) => e.stopPropagation()}
     >
-      <DndContext
-        sensors={sensors}
-        collisionDetection={collision}
-        onDragStart={handleDragStart}
-        onDragOver={(e) => setOverId(e.over ? String(e.over.id) : null)}
-        onDragEnd={handleDragEnd}
-        onDragCancel={finishDrag}
-      >
+      <div>
         <div className="mb-3 flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-1">
             <button
@@ -796,70 +853,19 @@ export function CalendarPage({
           </div>
         )}
 
-        <TaskTable
-          items={items}
-          today={today}
-          customTypes={customTypes}
-          removing={drag?.kind === "run" || drag?.kind === "occ"}
-          height={listH}
-          selected={selected}
-          moving={movingChips}
-          onHeight={changeListHeight}
-          onSelect={selectClick}
-          onSelectKeys={selectKeys}
-          onOpen={openTask}
-          onToggleDone={onToggleDone}
-        />
-
-        <DragOverlay dropAnimation={null}>
-          {drag && activeItem ? (
-            <div
-              className="relative cursor-grabbing"
-              style={drag.kind !== "task" && drag.width ? { width: drag.width } : undefined}
-            >
-              {/* El resto del grupo viaja apilado debajo, como en el tablero. */}
-              {Array.from({ length: Math.min(groupSize - 1, 3) }, (_, i) => i + 1)
-                .reverse()
-                .map((depth) => (
-                  <div
-                    key={depth}
-                    aria-hidden
-                    className="absolute inset-0 rounded-md border border-primary/40 bg-card"
-                    style={{
-                      transform: `translate(${depth * 4}px, ${depth * 4}px)`,
-                      opacity: 1 - depth * 0.2,
-                    }}
-                  />
-                ))}
-              <div className="relative">
-                {drag.kind === "occ" ? (
-                  <DayCardBody item={activeItem} day={drag.day} customTypes={customTypes} lifted />
-                ) : drag.kind === "run" ? (
-                  <BarBody
-                    item={activeItem}
-                    customTypes={customTypes}
-                    height={sizes.lane}
-                    detailed={view === "week"}
-                    lifted
-                  />
-                ) : (
-                  <ChipBody item={activeItem} today={today} customTypes={customTypes} lifted />
-                )}
-              </div>
-              {groupSize > 1 && (
-                <span className="absolute -top-2 -left-2 z-10 grid size-5 place-items-center rounded-full bg-primary text-[10px] font-semibold text-primary-foreground shadow">
-                  {groupSize}
-                </span>
-              )}
-              {copy && drag.kind !== "task" && (
-                <span className="absolute -top-2.5 -right-2 z-10 inline-flex items-center gap-1 rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-foreground shadow">
-                  <Copy className="size-2.5" /> Copiar
-                </span>
-              )}
-            </div>
-          ) : null}
-        </DragOverlay>
-      </DndContext>
+        {view !== "day" && (
+          <div
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="Cambiar el alto del calendario"
+            title="Arrastra para cambiar el alto del calendario"
+            onPointerDown={startHeightDrag}
+            className="group/resize flex h-3 cursor-ns-resize items-center justify-center"
+          >
+            <span className="h-1 w-10 rounded-full bg-border transition-colors group-hover/resize:bg-muted-foreground" />
+          </div>
+        )}
+      </div>
 
       {marquee && (
         <div
@@ -1376,44 +1382,6 @@ function RunBar({
         >
           <X className="size-2.5" />
         </button>
-      )}
-    </div>
-  );
-}
-
-/* ------------------------- Lista de tareas de abajo ------------------------ */
-
-function ChipBody({
-  item,
-  today,
-  customTypes,
-  lifted,
-  onToggleDone,
-}: {
-  item: Item;
-  today: IsoDay;
-  customTypes: CustomType[];
-  lifted?: boolean;
-  onToggleDone?: (() => void) | undefined;
-}) {
-  const { task, col } = item;
-  const { style, accent } = barColors(task, customTypes);
-  const planned = (task.days ?? []).length;
-  return (
-    <div
-      className={cn(
-        "inline-flex h-6 max-w-[22rem] items-center gap-1.5 rounded-md px-2 text-[11px] font-medium",
-        !lifted && plannedAhead(task, today) && "opacity-55",
-      )}
-      style={{ ...style, boxShadow: edgeShadow(accent, true, !!lifted) }}
-    >
-      <StatusCheck col={col} accent={accent} onToggle={onToggleDone} />
-      <span className="truncate">{task.title || "(sin título)"}</span>
-      {planned > 0 && (
-        <span className="inline-flex shrink-0 items-center gap-0.5 text-[10px] opacity-70">
-          <CalendarDays className="size-3" />
-          {planned}
-        </span>
       )}
     </div>
   );

@@ -122,7 +122,7 @@ export function DayView({
     total === 0
       ? past
         ? "No había nada planificado este día."
-        : "Día libre: arrastra tareas desde la lista de abajo para planificarlo."
+        : "Día libre: arrastra tarjetas del tablero de abajo para planificarlo."
       : left === 0
         ? late === 0
           ? "Día completo: todo lo planificado está hecho."
@@ -514,7 +514,7 @@ function DayDrop({
           <div>
             <CalendarCheck2 className="mx-auto size-6 text-muted-foreground/60" />
             <p className="mt-2 text-sm text-muted-foreground">
-              {past ? "Nada planificado." : "Suelta aquí tareas de la lista de abajo."}
+              {past ? "Nada planificado." : "Suelta aquí tarjetas del tablero de abajo."}
             </p>
           </div>
         </div>

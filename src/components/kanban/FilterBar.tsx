@@ -12,11 +12,23 @@ export const FILTER_OPTIONS: { tone: TagTone; label: string }[] = [
   { tone: "other", label: "General" },
 ];
 
+/** Cómo está la tarea en el calendario de arriba. */
+export type PlanFilter = "none" | "planned" | "overdue" | "today";
+
+export const PLAN_OPTIONS: { id: PlanFilter; label: string; title: string }[] = [
+  { id: "none", label: "Sin planificar", title: "Sin ningún día en el calendario" },
+  { id: "today", label: "Para hoy", title: "Planificadas para hoy" },
+  { id: "planned", label: "Planificadas", title: "Con algún día por delante en el calendario" },
+  { id: "overdue", label: "Atrasadas", title: "Sus días ya pasaron y no están hechas" },
+];
+
 export function FilterBar({
   query,
   onQuery,
   tones,
   onToggleTone,
+  plans,
+  onTogglePlan,
   onClear,
   resultCount,
   totalCount,
@@ -25,11 +37,13 @@ export function FilterBar({
   onQuery: (v: string) => void;
   tones: Set<TagTone>;
   onToggleTone: (t: TagTone) => void;
+  plans: Set<PlanFilter>;
+  onTogglePlan: (p: PlanFilter) => void;
   onClear: () => void;
   resultCount: number;
   totalCount: number;
 }) {
-  const active = query.trim().length > 0 || tones.size > 0;
+  const active = query.trim().length > 0 || tones.size > 0 || plans.size > 0;
   const custom = useCustomTypes();
   const options = [...FILTER_OPTIONS, ...custom.map((c) => ({ tone: c.label, label: c.label }))];
 
@@ -69,6 +83,26 @@ export function FilterBar({
                 selected
                   ? "border-accent bg-accent/15 text-accent"
                   : "border-border/60 bg-card/40 text-muted-foreground hover:border-accent/40 hover:text-foreground",
+              )}
+            >
+              {opt.label}
+            </button>
+          );
+        })}
+        <span aria-hidden className="mx-1 h-4 w-px bg-border" />
+        {PLAN_OPTIONS.map((opt) => {
+          const selected = plans.has(opt.id);
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              title={opt.title}
+              onClick={() => onTogglePlan(opt.id)}
+              className={cn(
+                "rounded-full border px-3 py-1 text-xs font-medium transition-all",
+                selected
+                  ? "border-primary bg-primary/15 text-primary"
+                  : "border-dashed border-border/60 bg-card/40 text-muted-foreground hover:border-primary/40 hover:text-foreground",
               )}
             >
               {opt.label}

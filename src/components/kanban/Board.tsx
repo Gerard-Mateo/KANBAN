@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   DndContext,
   DragOverlay,
@@ -8,6 +16,8 @@ import {
   closestCenter,
   pointerWithin,
   rectIntersection,
+  useDndContext,
+  useDroppable,
   useSensor,
   useSensors,
   type CollisionDetection,
@@ -31,7 +41,7 @@ import {
 } from "@/lib/kanban-data";
 import { Column } from "./Column";
 import { TaskCardBody } from "./TaskCard";
-import { FilterBar, type TagTone } from "./FilterBar";
+import { FilterBar, type PlanFilter, type TagTone } from "./FilterBar";
 import { TaskContextMenu, type MenuState } from "./TaskContextMenu";
 import { TaskDetailsDialog } from "./TaskDetailsDialog";
 import { FileMenu } from "./FileMenu";
@@ -58,7 +68,14 @@ import { PomodoroPage } from "@/components/pomodoro/PomodoroPage";
 import { OkrPage } from "@/components/okr/OkrPage";
 import { StatsPage } from "@/components/stats/StatsPage";
 import { CalendarPage } from "@/components/calendar/CalendarPage";
+import {
+  calendarCollision,
+  isCalendarDrag,
+  isCalendarDropId,
+} from "@/components/calendar/calendar-dnd";
 import { PersonalPage } from "@/components/personal/PersonalPage";
+import { todayIso } from "@/lib/calendar";
+import { cn } from "@/lib/utils";
 
 const STORAGE_KEY = "kanban-board-v1";
 const SHORTCUT_KEY = "kanban-ctrl-a-new-task";
@@ -104,6 +121,46 @@ function rectsOverlap(a: { left: number; right: number; top: number; bottom: num
   return !(a.right < b.left || a.left > b.right || a.bottom < b.top || a.top > b.bottom);
 }
 
+/** En qué punto del calendario está la tarea (para el filtro de la barra). */
+function planOf(task: Task, col: ColumnId, today: string): PlanFilter {
+  const days = task.days ?? [];
+  if (days.length === 0) return "none";
+  if (days.includes(today)) return "today";
+  if (days.some((d) => d > today)) return "planned";
+  return col === "done" ? "planned" : "overdue";
+}
+
+function pointInside(el: Element | null, p: { x: number; y: number } | null) {
+  if (!el || !p) return false;
+  const r = el.getBoundingClientRect();
+  return p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom;
+}
+
+/** El tablero entero es la zona donde soltar una barra del calendario para
+ * quitarla de sus días; mientras se arrastra una, se marca con un borde. */
+function PoolZone({ children }: { children: ReactNode }) {
+  const { setNodeRef, isOver } = useDroppable({ id: "pool" });
+  const { active } = useDndContext();
+  const removing = isCalendarDrag(active?.data.current);
+  return (
+    <div
+      ref={setNodeRef}
+      className={cn(
+        "relative rounded-2xl transition-colors",
+        removing && "outline-2 outline-offset-4 outline-dashed outline-border",
+        removing && isOver && "bg-destructive/5 outline-destructive/60",
+      )}
+    >
+      {removing && (
+        <div className="pointer-events-none absolute -top-3 left-1/2 z-20 -translate-x-1/2 rounded-full bg-background px-3 py-0.5 text-[11px] font-medium text-muted-foreground shadow-sm">
+          Suelta aquí para quitarla del calendario
+        </div>
+      )}
+      {children}
+    </div>
+  );
+}
+
 // Los errores de Supabase son objetos planos con `message`, no instancias de Error.
 function errorMessage(e: unknown): string {
   if (e && typeof e === "object" && "message" in e && typeof e.message === "string") {
@@ -120,6 +177,9 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
   const [activeTask, setActiveTask] = useState<Task | null>(null);
   const [query, setQuery] = useState("");
   const [tones, setTones] = useState<Set<TagTone>>(new Set());
+  const [plans, setPlans] = useState<Set<PlanFilter>>(new Set());
+  // Lo que el calendario quiere ver "en vuelo" mientras arrastra algo suyo.
+  const [calOverlay, setCalOverlay] = useState<ReactNode>(null);
   const [menu, setMenu] = useState<MenuState>(null);
   const [detailsId, setDetailsId] = useState<string | null>(null);
   // Tarea que se está redefiniendo; `reopen` vuelve a sus detalles al terminar.
@@ -131,9 +191,8 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
   const [renameOpen, setRenameOpen] = useState(false);
   const [bulkCreateCol, setBulkCreateCol] = useState<ColumnId | null>(null);
   const [bulkDetailsOpen, setBulkDetailsOpen] = useState(false);
-  const [tab, setTab] = useState<"board" | "calendar" | "pomodoro" | "okr" | "stats" | "personal">(
-    "board",
-  );
+  // "board" es el planificador: el calendario arriba y el kanban debajo.
+  const [tab, setTab] = useState<"board" | "pomodoro" | "okr" | "stats" | "personal">("board");
   const tabRef = useRef(tab);
   tabRef.current = tab;
   const [pomodoroTask, setPomodoroTask] = useState<string | undefined>(undefined);
@@ -292,7 +351,9 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
   }, [tab]);
 
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 1 } }),
+    // 3 px: las barras del calendario se seleccionan con clic sin que un
+    // temblor del ratón lo convierta en arrastre.
+    useSensor(PointerSensor, { activationConstraint: { distance: 3 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
@@ -405,7 +466,22 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
 
   // Detección de colisiones: primero la columna bajo el puntero, luego la tarjeta más cercana
   // dentro de esa columna. Así un drop rápido y lejano siempre acierta la columna correcta.
-  const collisionDetection = useCallback<CollisionDetection>((args) => {
+  // Un solo DndContext para el calendario y el tablero: lo del calendario usa
+  // sus propias reglas; una tarjeta del tablero sobre un día se suelta en él.
+  const collisionDetection = useCallback<CollisionDetection>((all) => {
+    if (isCalendarDrag(all.active.data.current)) return calendarCollision(all);
+    const dayHits = pointerWithin({
+      ...all,
+      droppableContainers: all.droppableContainers.filter((c) => String(c.id).startsWith("day:")),
+    });
+    if (dayHits.length > 0) return dayHits.slice(0, 1);
+    // Por encima del tablero (sobre el calendario, fuera de un día) no cae en ninguna columna.
+    if (pointInside(document.querySelector("[data-calendar-root]"), all.pointerCoordinates))
+      return [];
+    const args = {
+      ...all,
+      droppableContainers: all.droppableContainers.filter((c) => !isCalendarDropId(String(c.id))),
+    };
     const pointerHits = pointerWithin(args);
     const hits = pointerHits.length > 0 ? pointerHits : rectIntersection(args);
     const columnHit = hits.find((h) => COLUMNS.some((c) => c.id === h.id));
@@ -606,7 +682,9 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
     if (tab !== "board" || e.button !== 0) return;
     const target = e.target as HTMLElement;
     if (
-      target.closest("[data-task-id], button, input, textarea, a, [role='dialog'], [role='menu']")
+      target.closest(
+        "[data-task-id], [data-calendar-root], button, input, textarea, a, [role='dialog'], [role='menu']",
+      )
     )
       return;
     e.preventDefault();
@@ -627,19 +705,21 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
   // mano desde el diálogo de detalles, igual que las etiquetas de la tarjeta.
   const taskTones = (t: Task): TagTone[] => tagsForTask(t).map((tag) => tag.tone);
 
-  const matches = (t: Task) => {
+  const today = todayIso();
+  const matches = (t: Task, col: ColumnId) => {
     const q = query.trim().toLowerCase();
     if (q && !t.title.toLowerCase().includes(q)) return false;
+    if (plans.size > 0 && !plans.has(planOf(t, col, today))) return false;
     if (tones.size === 0) return true;
     return taskTones(t).some((tone) => tones.has(tone));
   };
 
   const filteredBoard = useMemo(() => {
     const next = {} as BoardState;
-    for (const c of COLUMNS) next[c.id] = board[c.id].filter(matches);
+    for (const c of COLUMNS) next[c.id] = board[c.id].filter((t) => matches(t, c.id));
     return next;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [board, query, tones]);
+  }, [board, query, tones, plans, today]);
 
   const resultCount = useMemo(
     () => COLUMNS.reduce((sum, c) => sum + filteredBoard[c.id].length, 0),
@@ -660,9 +740,19 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
     });
   }
 
+  function togglePlan(plan: PlanFilter) {
+    setPlans((prev) => {
+      const next = new Set(prev);
+      if (next.has(plan)) next.delete(plan);
+      else next.add(plan);
+      return next;
+    });
+  }
+
   function clearFilters() {
     setQuery("");
     setTones(new Set());
+    setPlans(new Set());
   }
 
   function handleDragStart(event: DragStartEvent) {
@@ -1171,7 +1261,6 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
 
   const tabLabels = {
     board: "Tablero",
-    calendar: "Calendario",
     pomodoro: "Pomodoro",
     okr: "OKRs",
     stats: "Stats",
@@ -1199,7 +1288,7 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
               className="flex items-center gap-0.5 rounded-lg bg-secondary p-0.5"
               onClick={(e) => e.stopPropagation()}
             >
-              {(["board", "calendar", "pomodoro", "okr", "stats", "personal"] as const).map((t) => (
+              {(["board", "pomodoro", "okr", "stats", "personal"] as const).map((t) => (
                 <button
                   key={t}
                   type="button"
@@ -1316,16 +1405,8 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
 
       <main className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6">
         <div className={tab === "board" ? undefined : "hidden"}>
-          <FilterBar
-            query={query}
-            onQuery={setQuery}
-            tones={tones}
-            onToggleTone={toggleTone}
-            onClear={clearFilters}
-            resultCount={resultCount}
-            totalCount={total}
-          />
-
+          {/* El planificador: calendario arriba y tablero abajo, en un solo
+          DndContext para poder llevar tarjetas del tablero a los días. */}
           <DndContext
             sensors={sensors}
             collisionDetection={collisionDetection}
@@ -1336,31 +1417,59 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
             onDragEnd={handleDragEnd}
             onDragCancel={() => setActiveTask(null)}
           >
-            <div className="grid select-none gap-6 md:grid-cols-3 md:gap-8">
-              {COLUMNS.map((col) => (
-                <Column
-                  key={col.id}
-                  id={col.id}
-                  title={col.title}
-                  hint={col.hint}
-                  tasks={filteredBoard[col.id]}
-                  onAdd={(title) => handleAddTask(col.id, title)}
-                  onBulkCreate={() => setBulkCreateCol(col.id)}
-                  onCreateWithDetails={() => setDetailsId(handleAddTask(col.id, ""))}
-                  selectedIds={selected}
-                  onTaskSelect={handleTaskSelect}
-                  onTaskContextMenu={handleTaskContextMenu}
-                  onTaskOpen={handleTaskOpen}
-                  onTaskGoalStep={handleGoalStep}
-                />
-              ))}
-            </div>
+            <CalendarPage
+              board={board}
+              active={tab === "board"}
+              boardSelected={selected}
+              onOverlay={setCalOverlay}
+              onSetDays={handleSetDays}
+              onOpenTask={setDetailsId}
+              onToggleDone={toggleTaskDone}
+              onStartPomodoro={(id) => void startPomodoro(id)}
+              onSetDayOrder={handleSetDayOrder}
+            />
+
+            <div className="mt-4" />
+            <FilterBar
+              query={query}
+              onQuery={setQuery}
+              tones={tones}
+              onToggleTone={toggleTone}
+              plans={plans}
+              onTogglePlan={togglePlan}
+              onClear={clearFilters}
+              resultCount={resultCount}
+              totalCount={total}
+            />
+
+            <PoolZone>
+              <div className="grid select-none gap-6 md:grid-cols-3 md:gap-8">
+                {COLUMNS.map((col) => (
+                  <Column
+                    key={col.id}
+                    id={col.id}
+                    title={col.title}
+                    hint={col.hint}
+                    tasks={filteredBoard[col.id]}
+                    onAdd={(title) => handleAddTask(col.id, title)}
+                    onBulkCreate={() => setBulkCreateCol(col.id)}
+                    onCreateWithDetails={() => setDetailsId(handleAddTask(col.id, ""))}
+                    selectedIds={selected}
+                    onTaskSelect={handleTaskSelect}
+                    onTaskContextMenu={handleTaskContextMenu}
+                    onTaskOpen={handleTaskOpen}
+                    onTaskGoalStep={handleGoalStep}
+                  />
+                ))}
+              </div>
+            </PoolZone>
 
             {/* No drop animation: the card should disappear from the overlay the
             instant it's released instead of easing into the slot. */}
             <DragOverlay dropAnimation={null} style={{ willChange: "transform" }}>
-              {activeTask
-                ? (() => {
+              {!activeTask
+                ? calOverlay
+                : (() => {
                     const groupSize =
                       selected.has(activeTask.id) && selected.size > 1 ? selected.size : 1;
                     // Las demás tarjetas del grupo viajan apiladas debajo de la de arriba.
@@ -1388,8 +1497,7 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
                         )}
                       </div>
                     );
-                  })()
-                : null}
+                  })()}
             </DragOverlay>
           </DndContext>
 
@@ -1404,18 +1512,6 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
               }}
             />
           )}
-        </div>
-
-        <div className={tab === "calendar" ? undefined : "hidden"}>
-          <CalendarPage
-            board={board}
-            active={tab === "calendar"}
-            onSetDays={handleSetDays}
-            onOpenTask={setDetailsId}
-            onToggleDone={toggleTaskDone}
-            onStartPomodoro={(id) => void startPomodoro(id)}
-            onSetDayOrder={handleSetDayOrder}
-          />
         </div>
 
         <div className={tab === "pomodoro" ? undefined : "hidden"}>
