@@ -105,7 +105,7 @@ function monthLabel(anchor: IsoDay) {
 
 function weekLabel(week: IsoDay[]) {
   const a = fromIso(week[0]!);
-  const b = fromIso(week[6]!);
+  const b = fromIso(week[week.length - 1]!);
   const month = (d: Date) => d.toLocaleDateString("es", { month: "short" }).replace(".", "");
   return a.getMonth() === b.getMonth()
     ? `${a.getDate()} – ${b.getDate()} ${month(b)} ${b.getFullYear()}`
@@ -250,7 +250,8 @@ export const CalendarPage = memo(function CalendarPage({
   const weeks =
     view === "month"
       ? monthWeeks(anchorDate.getFullYear(), anchorDate.getMonth())
-      : [weekOf(anchor)];
+      : // La semana es laboral: sábado y domingo no se muestran.
+        [weekOf(anchor).slice(0, 5)];
   const sizes = SIZES[grid];
   // En el mes caben tantos carriles como deja la altura de la pantalla; el
   // resto se resume en puntitos y se ve completo en la vista de semana.
@@ -955,16 +956,19 @@ function WeekRow({
   useEffect(() => {
     const el = rowRef.current;
     if (!el) return;
-    const ro = new ResizeObserver(([entry]) => entry && setColWidth(entry.contentRect.width / 7));
+    const ro = new ResizeObserver(
+      ([entry]) => entry && setColWidth(entry.contentRect.width / week.length),
+    );
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [week.length]);
 
   return (
     <div
       ref={rowRef}
-      className="relative grid grid-cols-7 border-b border-border last:border-b-0"
+      className="relative grid border-b border-border last:border-b-0"
       style={{
+        gridTemplateColumns: `repeat(${week.length}, minmax(0, 1fr))`,
         // En la semana, el día enfocado se ensancha (con transición) para leer
         // mejor sus tareas.
         ...(focusDay && week.includes(focusDay)
