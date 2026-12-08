@@ -47,6 +47,15 @@ export function normalizeSteps(raw: unknown): TaskStep[] {
   return out;
 }
 
+/** Varios pasos escritos o pegados de una vez, uno por línea o separados por
+ * punto y coma. Quita viñetas y numeración ("- ", "1. ", "2) "). */
+export function splitStepText(text: string): string[] {
+  return text
+    .split(/\r?\n|;/)
+    .map((part) => part.replace(/^\s*(?:[-*•·–—]|\d{1,3}[.)-])\s+/, "").trim())
+    .filter(Boolean);
+}
+
 /** Pasos como texto de una celda: "[x] Crear cuenta | Datos de pago". */
 export const stepsToText = (steps: TaskStep[]) =>
   steps.map((s) => `${s.done ? "[x] " : ""}${s.title.replace(/\|/g, "/")}`).join(" | ");

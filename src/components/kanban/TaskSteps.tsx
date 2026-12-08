@@ -18,7 +18,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { Check, CornerDownRight, GripVertical, ListChecks, Plus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { newStepId, type TaskStep } from "@/lib/kanban-data";
+import { newStepId, splitStepText, type TaskStep } from "@/lib/kanban-data";
 import { StatusCheck } from "@/components/calendar/StatusCheck";
 
 // Los clics dentro de la tarjeta no deben seleccionarla, arrastrarla ni abrirla.
@@ -141,12 +141,25 @@ export function StepsEditor({
   const at = insertAt ?? steps.length;
   const nextId = steps.find((s) => !s.done)?.id;
 
-  function add(title: string) {
-    const step: TaskStep = { id: newStepId(), title, done: false };
-    onChange([...steps.slice(0, at), step, ...steps.slice(at)]);
-    // Sigue escribiendo justo debajo del que acabas de añadir.
-    setInsertAt(insertAt === null ? null : at + 1);
+  // Uno o varios pasos (pegados de una lista) en el hueco donde se escribe.
+  function add(titles: string[]) {
+    if (!titles.length) return;
+    const added = titles.map((title): TaskStep => ({ id: newStepId(), title, done: false }));
+    onChange([...steps.slice(0, at), ...added, ...steps.slice(at)]);
+    // Sigue escribiendo justo debajo de lo que acabas de añadir.
+    setInsertAt(insertAt === null ? null : at + added.length);
     setFocusNew(true);
+  }
+  // Una lista pegada dentro de un paso: los demás entran justo debajo de él.
+  // Si ese paso estaba vacío, el primero de la lista ocupa su lugar.
+  function insertAfter(i: number, titles: string[], replace: boolean) {
+    if (!titles.length) return;
+    const [first, ...others] = titles;
+    const rest = replace ? others : titles;
+    const added = rest.map((title): TaskStep => ({ id: newStepId(), title, done: false }));
+    const current = replace ? { ...steps[i]!, title: first! } : steps[i]!;
+    onChange([...steps.slice(0, i), current, ...added, ...steps.slice(i + 1)]);
+    setFocusStep((added[added.length - 1] ?? current).id);
   }
   function update(id: string, patch: Partial<TaskStep>) {
     onChange(steps.map((s) => (s.id === id ? { ...s, ...patch } : s)));
@@ -219,6 +232,7 @@ export function StepsEditor({
                     setInsertAt(i + 1);
                     setFocusNew(true);
                   }}
+                  onPasteMany={(titles, replace) => insertAfter(i, titles, replace)}
                 />
               </li>
             ))}
@@ -242,6 +256,7 @@ function StepRow({
   onRemove,
   onMove,
   onInsertAfter,
+  onPasteMany,
 }: {
   step: TaskStep;
   index: number;
@@ -254,6 +269,7 @@ function StepRow({
   onRemove: () => void;
   onMove: (dir: 1 | -1) => void;
   onInsertAfter: () => void;
+  onPasteMany: (titles: string[], replaceThis: boolean) => void;
 }) {
   const [title, setTitle] = useState(step.title);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -319,6 +335,12 @@ function StepRow({
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           onBlur={commit}
+          onPaste={(e) => {
+            const pasted = e.clipboardData.getData("text");
+            if (!/[\n;]/.test(pasted)) return;
+            e.preventDefault();
+            onPasteMany(splitStepText(pasted), !title.trim());
+          }}
           onKeyDown={(e) => {
             if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
               e.preventDefault();
@@ -385,7 +407,7 @@ function NewStepInput({
   inline: boolean;
   focus: boolean;
   onFocused: () => void;
-  onAdd: (title: string) => void;
+  onAdd: (titles: string[]) => void;
   onCancel: () => void;
 }) {
   const [text, setText] = useState("");
@@ -418,13 +440,27 @@ function NewStepInput({
         ref={ref}
         value={text}
         onChange={(e) => setText(e.target.value)}
+        // Pegar una lista (una por línea o con ;) la convierte en pasos seguidos.
+        onPaste={(e) => {
+          const pasted = e.clipboardData.getData("text");
+          if (!/[\n;]/.test(pasted)) return;
+          e.preventDefault();
+          const el = e.currentTarget;
+          const start = el.selectionStart ?? text.length;
+          const end = el.selectionEnd ?? text.length;
+          const parts = splitStepText(text.slice(0, start) + pasted + text.slice(end));
+          if (!parts.length) return;
+          justAdded.current = true;
+          onAdd(parts);
+          setText("");
+        }}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             e.preventDefault();
-            const t = text.trim();
-            if (!t) return;
+            const parts = splitStepText(text);
+            if (!parts.length) return;
             justAdded.current = true;
-            onAdd(t);
+            onAdd(parts);
             setText("");
           } else if (e.key === "Escape" && (inline || text)) {
             e.stopPropagation();
@@ -438,14 +474,18 @@ function NewStepInput({
             justAdded.current = false;
             return;
           }
-          const t = text.trim();
-          if (t) {
-            onAdd(t);
+          const parts = splitStepText(text);
+          if (parts.length) {
+            onAdd(parts);
             setText("");
           }
           if (inline) onCancel();
         }}
-        placeholder={inline ? "Paso intermedio… (Enter)" : "Añadir paso… (Enter)"}
+        placeholder={
+          inline
+            ? "Paso intermedio… (Enter)"
+            : "Añadir paso… (o pega una lista: uno por línea o con ;)"
+        }
         className="min-w-0 flex-1 rounded-md bg-transparent px-1.5 py-1 text-sm text-card-foreground outline-none placeholder:text-muted-foreground/60 focus:bg-card/80 focus:ring-1 focus:ring-accent/50"
       />
     </div>
