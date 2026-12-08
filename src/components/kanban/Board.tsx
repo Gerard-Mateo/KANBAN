@@ -38,6 +38,7 @@ import {
   type Redefinition,
   type Task,
   type TaskGoal,
+  type TaskStep,
 } from "@/lib/kanban-data";
 import { Column } from "./Column";
 import { BoardDragOverlay } from "./BoardDragOverlay";
@@ -190,6 +191,11 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
   const handleCalOverlay = useCallback((node: ReactNode) => calOverlayApi.current?.(node), []);
   const [menu, setMenu] = useState<MenuState>(null);
   const [detailsId, setDetailsId] = useState<string | null>(null);
+  // Los detalles se abrieron para añadir un paso: el cursor va ahí, no al título.
+  const [detailsStepFocus, setDetailsStepFocus] = useState(false);
+  useEffect(() => {
+    if (!detailsId) setDetailsStepFocus(false);
+  }, [detailsId]);
   // Tarea que se está redefiniendo; `reopen` vuelve a sus detalles al terminar.
   const [redefine, setRedefine] = useState<{ id: string; reopen: boolean } | null>(null);
   const [shortcutOn, setShortcutOn] = useState(true);
@@ -581,6 +587,43 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
         );
       return next;
     });
+  }, []);
+
+  // Pasos de una tarea. Al marcar el primero, si estaba en Por Hacer pasa a
+  // En Progreso (como con la meta). Terminarlos no la cierra sola: a menudo
+  // aparece otro paso más; se marca como hecha cuando tú lo decidas.
+  const handleSetSteps = useCallback((id: string, steps: TaskStep[]) => {
+    setBoard((prev) => {
+      const from = findColumn(prev, id);
+      const task = from && prev[from].find((t) => t.id === id);
+      if (!from || !task) return prev;
+      const { steps: _old, ...rest } = task;
+      const updated: Task = { ...rest, ...(steps.length ? { steps } : {}) };
+      const started = !task.steps?.some((s) => s.done) && steps.some((s) => s.done);
+      if (from === "todo" && started) {
+        return {
+          ...prev,
+          todo: prev.todo.filter((t) => t.id !== id),
+          doing: [...prev.doing, logMove(updated, "todo", "doing")],
+        };
+      }
+      return { ...prev, [from]: prev[from].map((t) => (t.id === id ? updated : t)) };
+    });
+  }, []);
+
+  const handleStepToggle = useCallback(
+    (task: Task, stepId: string) =>
+      handleSetSteps(
+        task.id,
+        (task.steps ?? []).map((s) => (s.id === stepId ? { ...s, done: !s.done } : s)),
+      ),
+    [handleSetSteps],
+  );
+
+  const handleAddStep = useCallback((task: Task) => {
+    setSelected(new Set([task.id]));
+    setDetailsStepFocus(true);
+    setDetailsId(task.id);
   }, []);
 
   const handleGoalStep = useCallback(
@@ -1499,6 +1542,8 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
                     onTaskContextMenu={handleTaskContextMenu}
                     onTaskOpen={handleTaskOpen}
                     onTaskGoalStep={handleGoalStep}
+                    onTaskStepToggle={handleStepToggle}
+                    onTaskAddStep={handleAddStep}
                     ranks={col.id === "done" ? undefined : ranks}
                   />
                 ))}
@@ -1573,6 +1618,10 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
         onClearSelection={() => setSelected(new Set())}
         onAddBelow={() => menu && handleAddBelow(menu.taskId)}
         onDetails={() => menu && handleDetailsFromMenu(menu.taskId)}
+        onAddStep={() => {
+          const found = menu && findTask(menu.taskId);
+          if (found) handleAddStep(found.task);
+        }}
         onRedefine={() => menu && setRedefine({ id: menu.taskId, reopen: false })}
         onPomodoro={() => menu && void startPomodoro(menu.taskId)}
       />
@@ -1609,8 +1658,13 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
       <TaskDetailsDialog
         task={findTask(detailsId)?.task ?? null}
         column={findTask(detailsId)?.col}
-        onClose={() => setDetailsId(null)}
+        focusSteps={detailsStepFocus}
+        onClose={() => {
+          setDetailsId(null);
+          setDetailsStepFocus(false);
+        }}
         onSave={(patch) => detailsId && handleUpdate(detailsId, patch)}
+        onStepsChange={(steps) => detailsId && handleSetSteps(detailsId, steps)}
         onGoalChange={(goal) => detailsId && handleGoalChange(detailsId, goal)}
         onMove={(to) => detailsId && handleMove(detailsId, to)}
         onDelete={() => detailsId && handleDelete(detailsId)}

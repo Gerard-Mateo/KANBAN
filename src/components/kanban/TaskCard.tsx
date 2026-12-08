@@ -5,6 +5,7 @@ import { Check, GripVertical, Minus, Plus, History } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { tagsForTask, type Task, type TaskGoal } from "@/lib/kanban-data";
 import { colorOf, typeChipStyle, useCustomTypes, type CustomType } from "@/lib/custom-types";
+import { CardSteps } from "./TaskSteps";
 
 // Solo los tipos neutros llevan clase fija; el resto (incluidos Video y Guion)
 // se pinta con su propio tono para que cada tipo se distinga.
@@ -150,6 +151,8 @@ export function TaskCardBody({
   selected,
   rank,
   onGoalStep,
+  onStepToggle,
+  onAddStep,
 }: {
   task: Task;
   dragging?: boolean;
@@ -157,6 +160,8 @@ export function TaskCardBody({
   /** Posición en la columna (0 = la más importante); sin ella no hay color de prioridad. */
   rank?: number | undefined;
   onGoalStep?: ((task: Task, delta: 1 | -1) => void) | undefined;
+  onStepToggle?: ((task: Task, stepId: string) => void) | undefined;
+  onAddStep?: ((task: Task) => void) | undefined;
 }) {
   const customTypes = useCustomTypes();
   const tags = tagsForTask(task);
@@ -218,6 +223,13 @@ export function TaskCardBody({
             onStep={onGoalStep && ((delta) => onGoalStep(task, delta))}
           />
         )}
+        {task.steps?.length ? (
+          <CardSteps
+            steps={task.steps}
+            onToggle={onStepToggle && ((stepId) => onStepToggle(task, stepId))}
+            onAdd={onAddStep && (() => onAddStep(task))}
+          />
+        ) : null}
       </div>
     </div>
   );
@@ -235,6 +247,8 @@ function SortableTaskCardInner({
   onSelect,
   onOpen,
   onGoalStep,
+  onStepToggle,
+  onAddStep,
   rank,
 }: {
   task: Task;
@@ -244,6 +258,8 @@ function SortableTaskCardInner({
   onSelect?: ((task: Task, e: React.MouseEvent) => void) | undefined;
   onOpen?: ((task: Task) => void) | undefined;
   onGoalStep?: ((task: Task, delta: 1 | -1) => void) | undefined;
+  onStepToggle?: ((task: Task, stepId: string) => void) | undefined;
+  onAddStep?: ((task: Task) => void) | undefined;
 }) {
   // La tarjeta que viaja es el DragOverlay, que sigue al puntero 1:1; aquí
   // las vecinas se apartan con una transición corta y suave (en vez de
@@ -292,6 +308,8 @@ function SortableTaskCardInner({
         selected={selected ?? false}
         rank={rank}
         onGoalStep={onGoalStep}
+        onStepToggle={onStepToggle}
+        onAddStep={onAddStep}
       />
     </div>
   );

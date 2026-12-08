@@ -1,5 +1,16 @@
 import { useEffect, useRef } from "react";
-import { Copy, Info, Pencil, PencilLine, Plus, History, Timer, Trash2, X } from "lucide-react";
+import {
+  Copy,
+  Info,
+  ListChecks,
+  Pencil,
+  PencilLine,
+  Plus,
+  History,
+  Timer,
+  Trash2,
+  X,
+} from "lucide-react";
 
 export type MenuState = { x: number; y: number; taskId: string } | null;
 
@@ -9,6 +20,7 @@ export function TaskContextMenu({
   onDelete,
   onAddBelow,
   onDetails,
+  onAddStep,
   onRedefine,
   onPomodoro,
   selectedCount = 0,
@@ -22,6 +34,8 @@ export function TaskContextMenu({
   onDelete: () => void;
   onAddBelow: () => void;
   onDetails: () => void;
+  /** Abre los detalles con el cursor en "Añadir paso". */
+  onAddStep?: () => void;
   onRedefine?: () => void;
   onPomodoro?: () => void;
   selectedCount?: number;
@@ -56,6 +70,9 @@ export function TaskContextMenu({
       ? [{ label: "Iniciar pomodoro", icon: Timer, action: onPomodoro, danger: false }]
       : []),
     { label: "Ver detalles", icon: Info, action: onDetails, danger: false },
+    ...(onAddStep && !multi
+      ? [{ label: "Añadir paso…", icon: ListChecks, action: onAddStep, danger: false }]
+      : []),
     ...(onRedefine
       ? [{ label: "Redefinir…", icon: History, action: onRedefine, danger: false }]
       : []),

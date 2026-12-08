@@ -2,6 +2,8 @@ import * as XLSX from "xlsx";
 import {
   clampGoal,
   normalizeDayOrder,
+  stepsFromText,
+  stepsToText,
   normalizeRedefinitions,
   COLUMNS,
   COLUMN_TITLES,
@@ -31,6 +33,8 @@ type Row = {
   Días: string;
   /** Puesto en cada día, "2026-10-08:0, 2026-10-09:2". */
   "Orden en el día": string;
+  /** Pasos en orden, "[x] Crear cuenta | Datos de pago". */
+  Pasos: string;
 };
 
 type MoveRow = {
@@ -78,6 +82,7 @@ export function boardRows(board: BoardState): Row[] {
         "Orden en el día": Object.entries(task.dayOrder ?? {})
           .map(([d, n]) => `${d}:${n}`)
           .join(", "),
+        Pasos: stepsToText(task.steps ?? []),
       });
     }
   }
@@ -571,6 +576,7 @@ export async function parseBoardFile(file: File): Promise<ImportResult> {
         ),
       ),
     );
+    const steps = stepsFromText(row["Pasos"]);
     const task: Task = {
       id: `${col[0]}${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
       title,
@@ -581,6 +587,7 @@ export async function parseBoardFile(file: File): Promise<ImportResult> {
       ...(days.length ? { days } : {}),
       ...(Object.keys(dayOrder).length ? { dayOrder } : {}),
       ...(redefinitions.get(title)?.length ? { redefinitions: redefinitions.get(title)! } : {}),
+      ...(steps.length ? { steps } : {}),
     };
     moveCount += history?.length ?? 0;
     board[col].push(task);

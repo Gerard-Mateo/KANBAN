@@ -19,7 +19,48 @@ export type Task = {
   redefinitions?: Redefinition[] | undefined;
   /** Su puesto dentro de cada día del calendario ({ "2026-10-14": 0 }), si se reordenó. */
   dayOrder?: Record<string, number> | undefined;
+  /** Pasos para cumplirla, en orden; se van añadiendo según aparecen. */
+  steps?: TaskStep[] | undefined;
 };
+
+/** Un paso dentro de una tarea ("Crear la cuenta", "Datos de pago"…). */
+export type TaskStep = { id: string; title: string; done: boolean };
+
+export const newStepId = () =>
+  `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+/** Pasos válidos y en orden, vengan de la base o de un Excel. */
+export function normalizeSteps(raw: unknown): TaskStep[] {
+  if (!Array.isArray(raw)) return [];
+  const out: TaskStep[] = [];
+  const seen = new Set<string>();
+  for (const s of raw) {
+    if (!s || typeof s !== "object") continue;
+    const o = s as Record<string, unknown>;
+    const title = typeof o["title"] === "string" ? o["title"].trim() : "";
+    if (!title) continue;
+    let id = typeof o["id"] === "string" && o["id"] ? o["id"] : newStepId();
+    while (seen.has(id)) id = newStepId();
+    seen.add(id);
+    out.push({ id, title, done: o["done"] === true });
+  }
+  return out;
+}
+
+/** Pasos como texto de una celda: "[x] Crear cuenta | Datos de pago". */
+export const stepsToText = (steps: TaskStep[]) =>
+  steps.map((s) => `${s.done ? "[x] " : ""}${s.title.replace(/\|/g, "/")}`).join(" | ");
+
+export function stepsFromText(text: unknown): TaskStep[] {
+  return normalizeSteps(
+    String(text ?? "")
+      .split("|")
+      .map((part) => {
+        const m = /^\s*\[(x|X| )\]\s*/.exec(part);
+        return { title: m ? part.slice(m[0].length) : part, done: !!m && m[1] !== " " };
+      }),
+  );
+}
 
 /** Puestos válidos por día ("AAAA-MM-DD" → número), vengan de la base o de un Excel. */
 export function normalizeDayOrder(raw: unknown): Record<string, number> {

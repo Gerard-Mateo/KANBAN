@@ -231,6 +231,7 @@ export type Database = {
           planned_days: string[]
           position: number
           redefinitions: Json
+          steps: Json
           title: string
           type: string | null
           updated_at: string
@@ -247,6 +248,7 @@ export type Database = {
           planned_days?: string[]
           position?: number
           redefinitions?: Json
+          steps?: Json
           title?: string
           type?: string | null
           updated_at?: string
@@ -263,6 +265,7 @@ export type Database = {
           planned_days?: string[]
           position?: number
           redefinitions?: Json
+          steps?: Json
           title?: string
           type?: string | null
           updated_at?: string

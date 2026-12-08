@@ -26,6 +26,8 @@ export function Column({
   onCreateWithDetails,
   onTaskOpen,
   onTaskGoalStep,
+  onTaskStepToggle,
+  onTaskAddStep,
   ranks,
 }: {
   id: ColumnId;
@@ -40,6 +42,8 @@ export function Column({
   onTaskSelect?: ((task: Task, e: React.MouseEvent) => void) | undefined;
   onTaskOpen?: ((task: Task) => void) | undefined;
   onTaskGoalStep?: ((task: Task, delta: 1 | -1) => void) | undefined;
+  onTaskStepToggle?: ((task: Task, stepId: string) => void) | undefined;
+  onTaskAddStep?: ((task: Task) => void) | undefined;
   /** Posición de cada tarea en la columna completa (para el color de prioridad). */
   ranks?: Map<string, number> | undefined;
 }) {
@@ -87,12 +91,25 @@ export function Column({
               onSelect={onTaskSelect}
               onOpen={onTaskOpen}
               onGoalStep={onTaskGoalStep}
+              onStepToggle={onTaskStepToggle}
+              onAddStep={onTaskAddStep}
             />
           </div>
         ))}
       </SortableContext>
     ),
-    [ids, tasks, ranks, onTaskContextMenu, selectedIds, onTaskSelect, onTaskOpen, onTaskGoalStep],
+    [
+      ids,
+      tasks,
+      ranks,
+      onTaskContextMenu,
+      selectedIds,
+      onTaskSelect,
+      onTaskOpen,
+      onTaskGoalStep,
+      onTaskStepToggle,
+      onTaskAddStep,
+    ],
   );
 
   return (

@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   planned_days JSON NULL,
   redefinitions JSON NULL,
   day_order JSON NULL,
+  steps JSON NULL,
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   INDEX tasks_user_column_idx (user_id, column_id, position)

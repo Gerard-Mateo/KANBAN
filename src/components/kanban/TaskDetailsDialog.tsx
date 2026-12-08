@@ -10,14 +10,18 @@ import {
   type Redefinition,
   type Task,
   type TaskGoal,
+  type TaskStep,
 } from "@/lib/kanban-data";
 import { TypeCreator, TypeDot } from "./TypeCreator";
+import { StepsEditor } from "./TaskSteps";
 
 export function TaskDetailsDialog({
   task,
   column,
   onClose,
   onSave,
+  onStepsChange,
+  focusSteps,
   onGoalChange,
   onMove,
   onDelete,
@@ -27,6 +31,9 @@ export function TaskDetailsDialog({
   column: ColumnId | undefined;
   onClose: () => void;
   onSave: (patch: Partial<Task>) => void;
+  onStepsChange: (steps: TaskStep[]) => void;
+  /** Abrir con el cursor en "Añadir paso" en vez de en el título. */
+  focusSteps?: boolean;
   onGoalChange: (goal: TaskGoal | undefined) => void;
   onMove: (to: ColumnId) => void;
   onDelete: () => void;
@@ -50,13 +57,13 @@ export function TaskDetailsDialog({
   useEffect(() => setTitle(task?.title ?? ""), [task?.id]);
 
   useEffect(() => {
-    if (!task?.id) return;
+    if (!task?.id || focusSteps) return;
     const id = requestAnimationFrame(() => {
       titleRef.current?.focus();
       titleRef.current?.select();
     });
     return () => cancelAnimationFrame(id);
-  }, [task?.id]);
+  }, [task?.id, focusSteps]);
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -133,6 +140,13 @@ export function TaskDetailsDialog({
         />
 
         {task.redefinitions?.length ? <PastDefinitions list={task.redefinitions} /> : null}
+
+        <StepsEditor
+          key={task.id}
+          steps={task.steps ?? []}
+          onChange={onStepsChange}
+          autoFocusNew={!!focusSteps}
+        />
 
         <label className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-muted-foreground">
           Tipo de tarea
