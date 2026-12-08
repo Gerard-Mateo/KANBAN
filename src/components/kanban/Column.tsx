@@ -42,7 +42,7 @@ export function Column({
   onTaskSelect?: ((task: Task, e: React.MouseEvent) => void) | undefined;
   onTaskOpen?: ((task: Task) => void) | undefined;
   onTaskGoalStep?: ((task: Task, delta: 1 | -1) => void) | undefined;
-  onTaskStepToggle?: ((task: Task, stepId: string) => void) | undefined;
+  onTaskStepToggle?: ((task: Task, stepId: string, delta?: 1 | -1) => void) | undefined;
   onTaskAddStep?: ((task: Task) => void) | undefined;
   /** Posición de cada tarea en la columna completa (para el color de prioridad). */
   ranks?: Map<string, number> | undefined;

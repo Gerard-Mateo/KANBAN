@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   closestCenter,
   DndContext,
@@ -16,9 +16,25 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Check, CornerDownRight, GripVertical, ListChecks, Plus, X } from "lucide-react";
+import {
+  Check,
+  CornerDownRight,
+  GripVertical,
+  ListChecks,
+  Minus,
+  Plus,
+  Target,
+  X,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
-import { newStepId, splitStepText, type TaskStep } from "@/lib/kanban-data";
+import {
+  newStepId,
+  splitStepText,
+  toggleStep,
+  withStepGoal,
+  type TaskGoal,
+  type TaskStep,
+} from "@/lib/kanban-data";
 import { StatusCheck } from "@/components/calendar/StatusCheck";
 
 // Los clics dentro de la tarjeta no deben seleccionarla, arrastrarla ni abrirla.
@@ -37,11 +53,12 @@ const ACCENT = "var(--primary)";
  * siguiente con su casilla para marcarlo sin abrir nada. */
 export function CardSteps({
   steps,
-  onToggle,
+  onStep,
   onAdd,
 }: {
   steps: TaskStep[];
-  onToggle?: ((stepId: string) => void) | undefined;
+  /** Sin delta marca el paso; con delta suma o resta uno a su meta. */
+  onStep?: ((stepId: string, delta?: 1 | -1) => void) | undefined;
   onAdd?: (() => void) | undefined;
 }) {
   const done = steps.filter((s) => s.done).length;
@@ -99,12 +116,35 @@ export function CardSteps({
             col="todo"
             accent={ACCENT}
             size={14}
-            onToggle={onToggle && (() => onToggle(next.id))}
+            onToggle={onStep && (() => onStep(next.id))}
           />
-          <span className="min-w-0 truncate text-xs text-foreground/85" title={next.title}>
+          <span className="min-w-0 flex-1 truncate text-xs text-foreground/85" title={next.title}>
             <span className="text-muted-foreground">Siguiente · </span>
             {next.title}
           </span>
+          {next.goal && (
+            <>
+              <span className="shrink-0 text-[11px] font-semibold tabular-nums text-primary">
+                {next.goal.current}
+                <span className="font-medium text-muted-foreground">/{next.goal.target}</span>
+              </span>
+              {onStep && (
+                <button
+                  type="button"
+                  aria-label="Sumar uno al paso"
+                  title="Sumar uno"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onStep(next.id, 1);
+                  }}
+                  {...guard}
+                  className="grid size-5 shrink-0 place-items-center rounded-full border border-border/60 text-muted-foreground transition-colors hover:border-foreground/40 hover:text-foreground"
+                >
+                  <Plus className="size-3" strokeWidth={2.5} />
+                </button>
+              )}
+            </>
+          )}
         </div>
       ) : (
         <p className="mt-1.5 flex items-center gap-1.5 pl-0.5 text-xs text-muted-foreground">
@@ -163,6 +203,9 @@ export function StepsEditor({
   }
   function update(id: string, patch: Partial<TaskStep>) {
     onChange(steps.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+  }
+  function replace(id: string, step: TaskStep) {
+    onChange(steps.map((s) => (s.id === id ? step : s)));
   }
   function remove(i: number) {
     onChange(steps.filter((_, j) => j !== i));
@@ -224,7 +267,8 @@ export function StepsEditor({
                   isNext={step.id === nextId}
                   focus={focusStep === step.id}
                   onFocused={() => setFocusStep(null)}
-                  onToggle={() => update(step.id, { done: !step.done })}
+                  onToggle={() => replace(step.id, toggleStep(step))}
+                  onGoal={(goal) => replace(step.id, withStepGoal(step, goal))}
                   onRename={(title) => update(step.id, { title })}
                   onRemove={() => remove(i)}
                   onMove={(dir) => move(i, dir)}
@@ -252,6 +296,7 @@ function StepRow({
   focus,
   onFocused,
   onToggle,
+  onGoal,
   onRename,
   onRemove,
   onMove,
@@ -265,6 +310,7 @@ function StepRow({
   focus: boolean;
   onFocused: () => void;
   onToggle: () => void;
+  onGoal: (goal: TaskGoal | undefined) => void;
   onRename: (title: string) => void;
   onRemove: () => void;
   onMove: (dir: 1 | -1) => void;
@@ -272,8 +318,16 @@ function StepRow({
   onPasteMany: (titles: string[], replaceThis: boolean) => void;
 }) {
   const [title, setTitle] = useState(step.title);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const [focusTarget, setFocusTarget] = useState(false);
   useEffect(() => setTitle(step.title), [step.title]);
+  // Los pasos largos se leen enteros: el campo crece con su texto.
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [title]);
   useEffect(() => {
     if (!focus) return;
     inputRef.current?.focus();
@@ -308,76 +362,103 @@ function StepRow({
       )}
       <div
         className={cn(
-          "relative flex items-center gap-1.5 rounded-lg py-1 pr-1 transition-colors",
+          "relative flex items-start gap-1.5 rounded-lg py-1 pr-1 transition-colors",
           isNext ? "bg-primary/[0.07]" : "hover:bg-card/60",
         )}
       >
         <button
           type="button"
           aria-label="Arrastrar para reordenar"
-          className="grid size-5 shrink-0 cursor-grab place-items-center text-muted-foreground/0 transition-colors group-hover/step:text-muted-foreground/60 active:cursor-grabbing"
+          className="mt-1 grid size-5 shrink-0 cursor-grab place-items-center text-muted-foreground/0 transition-colors group-hover/step:text-muted-foreground/60 active:cursor-grabbing"
           {...attributes}
           {...listeners}
         >
           <GripVertical className="size-3.5" />
         </button>
-        <StatusCheck
-          col={step.done ? "done" : "todo"}
-          accent={ACCENT}
-          size={16}
-          onToggle={onToggle}
-        />
-        <span className="w-4 shrink-0 text-center text-[10px] tabular-nums text-muted-foreground/70">
+        <span className="mt-1.5 shrink-0">
+          <StatusCheck
+            col={step.done ? "done" : "todo"}
+            accent={ACCENT}
+            size={16}
+            onToggle={onToggle}
+          />
+        </span>
+        <span className="mt-[7px] w-4 shrink-0 text-center text-[10px] leading-4 tabular-nums text-muted-foreground/70">
           {index + 1}
         </span>
-        <input
-          ref={inputRef}
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          onBlur={commit}
-          onPaste={(e) => {
-            const pasted = e.clipboardData.getData("text");
-            if (!/[\n;]/.test(pasted)) return;
-            e.preventDefault();
-            onPasteMany(splitStepText(pasted), !title.trim());
-          }}
-          onKeyDown={(e) => {
-            if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+        <div className="min-w-0 flex-1">
+          <textarea
+            rows={1}
+            ref={inputRef}
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            onBlur={commit}
+            onPaste={(e) => {
+              const pasted = e.clipboardData.getData("text");
+              if (!/[\n;]/.test(pasted)) return;
               e.preventDefault();
-              commit();
-              onMove(e.key === "ArrowUp" ? -1 : 1);
-            } else if (e.key === "Enter") {
-              e.preventDefault();
-              commit();
-              onInsertAfter();
-            } else if (e.key === "Backspace" && title === "") {
-              e.preventDefault();
-              onRemove();
-            } else if (e.key === "Escape") {
-              e.stopPropagation();
-              setTitle(step.title);
-              e.currentTarget.blur();
-            }
-          }}
-          aria-label={`Paso ${index + 1}`}
-          className={cn(
-            "min-w-0 flex-1 rounded-md bg-transparent px-1.5 py-1 text-sm outline-none focus:bg-card/80 focus:ring-1 focus:ring-accent/50",
-            step.done
-              ? "text-muted-foreground line-through decoration-muted-foreground/50"
-              : "text-card-foreground",
+              onPasteMany(splitStepText(pasted), !title.trim());
+            }}
+            onKeyDown={(e) => {
+              if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+                e.preventDefault();
+                commit();
+                onMove(e.key === "ArrowUp" ? -1 : 1);
+              } else if (e.key === "Enter") {
+                e.preventDefault();
+                commit();
+                onInsertAfter();
+              } else if (e.key === "Backspace" && title === "") {
+                e.preventDefault();
+                onRemove();
+              } else if (e.key === "Escape") {
+                e.stopPropagation();
+                setTitle(step.title);
+                e.currentTarget.blur();
+              }
+            }}
+            aria-label={`Paso ${index + 1}`}
+            className={cn(
+              "block w-full resize-none overflow-hidden rounded-md bg-transparent px-1.5 py-1 text-sm leading-5 outline-none focus:bg-card/80 focus:ring-1 focus:ring-accent/50",
+              step.done
+                ? "text-muted-foreground line-through decoration-muted-foreground/50"
+                : "text-card-foreground",
+            )}
+          />
+          {step.goal && (
+            <StepGoal
+              goal={step.goal}
+              focusTarget={focusTarget}
+              onFocused={() => setFocusTarget(false)}
+              onChange={onGoal}
+            />
           )}
-        />
+        </div>
         {isNext && (
-          <span className="shrink-0 rounded px-1.5 py-px text-[10px] font-semibold text-primary">
+          <span className="mt-1.5 shrink-0 rounded px-1.5 py-px text-[10px] font-semibold text-primary">
             Siguiente
           </span>
+        )}
+        {!step.goal && (
+          <button
+            type="button"
+            onClick={() => {
+              onGoal({ target: 10, current: 0 });
+              setFocusTarget(true);
+            }}
+            aria-label="Añadir meta a este paso"
+            title="Meta medible para este paso (p. ej. 10 palabras clave)"
+            className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full text-muted-foreground opacity-0 transition-[opacity,color,background-color] group-hover/step:opacity-100 hover:bg-secondary hover:text-foreground focus-visible:opacity-100"
+          >
+            <Target className="size-3.5" />
+          </button>
         )}
         <button
           type="button"
           onClick={onRemove}
           aria-label="Quitar paso"
           title="Quitar paso"
-          className="grid size-6 shrink-0 place-items-center rounded-full text-muted-foreground opacity-0 transition-[opacity,color,background-color] group-hover/step:opacity-100 hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100"
+          className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full text-muted-foreground opacity-0 transition-[opacity,color,background-color] group-hover/step:opacity-100 hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100"
         >
           <X className="size-3.5" />
         </button>
@@ -391,6 +472,92 @@ function StepRow({
         className="absolute -bottom-2 left-[26px] z-10 grid size-4 place-items-center rounded-full border border-border bg-card text-muted-foreground opacity-0 shadow-sm transition-opacity group-hover/step:opacity-100 hover:border-primary hover:text-primary focus-visible:opacity-100"
       >
         <Plus className="size-2.5" strokeWidth={3} />
+      </button>
+    </div>
+  );
+}
+
+/** Meta medible de un paso: barra, − llevo / meta +, y quitar. */
+function StepGoal({
+  goal,
+  focusTarget,
+  onFocused,
+  onChange,
+}: {
+  goal: TaskGoal;
+  focusTarget: boolean;
+  onFocused: () => void;
+  onChange: (goal: TaskGoal | undefined) => void;
+}) {
+  const targetRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!focusTarget) return;
+    targetRef.current?.focus();
+    targetRef.current?.select();
+    onFocused();
+  }, [focusTarget, onFocused]);
+
+  const set = (patch: Partial<TaskGoal>) => {
+    const next = { ...goal, ...patch };
+    if (Number.isFinite(next.target) && Number.isFinite(next.current)) onChange(next);
+  };
+  const pct = Math.min(100, (goal.current / goal.target) * 100);
+  const btn =
+    "grid size-5 shrink-0 place-items-center rounded-full border border-border/60 text-muted-foreground transition-colors hover:border-foreground/40 hover:text-foreground disabled:opacity-30 disabled:hover:border-border/60 disabled:hover:text-muted-foreground";
+  const num =
+    "w-9 rounded-md border border-transparent bg-transparent px-1 py-0.5 text-center text-xs tabular-nums text-card-foreground outline-none hover:border-border/70 focus:border-accent/60 focus:bg-card/80 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none";
+
+  return (
+    <div className="flex items-center gap-1.5 px-1.5 pt-0.5 pb-1 text-xs text-muted-foreground">
+      <div className="relative h-[3px] w-20 shrink-0 overflow-hidden rounded-full bg-border">
+        <div
+          className="absolute inset-y-0 left-0 rounded-full bg-primary transition-[width] duration-300"
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+      <button
+        type="button"
+        aria-label="Restar uno"
+        disabled={goal.current <= 0}
+        onClick={() => set({ current: goal.current - 1 })}
+        className={btn}
+      >
+        <Minus className="size-3" strokeWidth={2.5} />
+      </button>
+      <input
+        type="number"
+        min={0}
+        max={goal.target}
+        value={goal.current}
+        onChange={(e) => set({ current: e.target.valueAsNumber })}
+        aria-label="Llevo"
+        className={num}
+      />
+      <span>de</span>
+      <input
+        ref={targetRef}
+        type="number"
+        min={1}
+        value={goal.target}
+        onChange={(e) => set({ target: e.target.valueAsNumber })}
+        aria-label="Meta del paso"
+        className={num}
+      />
+      <button
+        type="button"
+        aria-label="Sumar uno"
+        disabled={goal.current >= goal.target}
+        onClick={() => set({ current: goal.current + 1 })}
+        className={btn}
+      >
+        <Plus className="size-3" strokeWidth={2.5} />
+      </button>
+      <button
+        type="button"
+        onClick={() => onChange(undefined)}
+        className="ml-1 text-[11px] text-muted-foreground opacity-0 underline-offset-2 transition-opacity group-hover/step:opacity-100 hover:text-destructive hover:underline focus-visible:opacity-100"
+      >
+        Quitar meta
       </button>
     </div>
   );

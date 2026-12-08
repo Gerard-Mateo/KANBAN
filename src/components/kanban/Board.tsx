@@ -30,6 +30,8 @@ import { AlertTriangle, Check, LogOut, Loader2, Save } from "lucide-react";
 import {
   clampGoal,
   columnForGoal,
+  toggleStep,
+  withStepGoal,
   COLUMNS,
   initialBoard,
   tagsForTask,
@@ -611,11 +613,17 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
     });
   }, []);
 
+  // Desde la tarjeta: marcar el paso, o sumar/restar uno a su meta.
   const handleStepToggle = useCallback(
-    (task: Task, stepId: string) =>
+    (task: Task, stepId: string, delta?: 1 | -1) =>
       handleSetSteps(
         task.id,
-        (task.steps ?? []).map((s) => (s.id === stepId ? { ...s, done: !s.done } : s)),
+        (task.steps ?? []).map((s) => {
+          if (s.id !== stepId) return s;
+          if (delta && s.goal)
+            return withStepGoal(s, { ...s.goal, current: s.goal.current + delta });
+          return toggleStep(s);
+        }),
       ),
     [handleSetSteps],
   );

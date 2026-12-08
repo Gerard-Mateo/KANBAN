@@ -192,7 +192,11 @@ export function TaskDetailsDialog({
           ))}
         </div>
 
-        <GoalEditor goal={task.goal} onChange={onGoalChange} />
+        {/* Con pasos, cada paso lleva su propia meta; la de la tarea solo se
+            muestra si ya la tenía. */}
+        {(task.goal || !task.steps?.length) && (
+          <GoalEditor goal={task.goal} onChange={onGoalChange} />
+        )}
 
         <dl className="space-y-2 rounded-xl border border-border/60 bg-card/40 p-3 text-xs text-muted-foreground">
           <div className="flex items-center gap-2">

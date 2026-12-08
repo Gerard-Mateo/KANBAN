@@ -23,8 +23,33 @@ export type Task = {
   steps?: TaskStep[] | undefined;
 };
 
-/** Un paso dentro de una tarea ("Crear la cuenta", "Datos de pago"…). */
-export type TaskStep = { id: string; title: string; done: boolean };
+/** Un paso dentro de una tarea ("Crear la cuenta", "Datos de pago"…), con
+ * su propia meta medible opcional ("4 de 10 palabras clave"). */
+export type TaskStep = {
+  id: string;
+  title: string;
+  done: boolean;
+  goal?: TaskGoal | undefined;
+};
+
+/** Cambia la meta de un paso: al cumplirla queda hecho, y si baja de la meta
+ * vuelve a pendiente. Sin meta, el paso conserva su estado. */
+export function withStepGoal(step: TaskStep, goal: TaskGoal | undefined): TaskStep {
+  const { goal: _old, ...rest } = step;
+  if (!goal) return rest;
+  const next = clampGoal(goal);
+  return { ...rest, goal: next, done: next.current >= next.target };
+}
+
+/** Marca o desmarca un paso; si tiene meta, la llena o la deja a uno de cumplirse. */
+export function toggleStep(step: TaskStep): TaskStep {
+  if (!step.goal) return { ...step, done: !step.done };
+  const { target, current } = step.goal;
+  return withStepGoal(step, {
+    target,
+    current: step.done ? Math.min(current, target - 1) : target,
+  });
+}
 
 export const newStepId = () =>
   `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -42,7 +67,14 @@ export function normalizeSteps(raw: unknown): TaskStep[] {
     let id = typeof o["id"] === "string" && o["id"] ? o["id"] : newStepId();
     while (seen.has(id)) id = newStepId();
     seen.add(id);
-    out.push({ id, title, done: o["done"] === true });
+    const g = o["goal"] as Record<string, unknown> | null | undefined;
+    const target = Number(g?.["target"]);
+    out.push({
+      id,
+      title,
+      done: o["done"] === true,
+      ...(target >= 1 ? { goal: clampGoal({ target, current: Number(g?.["current"]) || 0 }) } : {}),
+    });
   }
   return out;
 }
@@ -56,9 +88,14 @@ export function splitStepText(text: string): string[] {
     .filter(Boolean);
 }
 
-/** Pasos como texto de una celda: "[x] Crear cuenta | Datos de pago". */
+/** Pasos como texto de una celda: "[x] Crear cuenta | Palabras clave {3/10}". */
 export const stepsToText = (steps: TaskStep[]) =>
-  steps.map((s) => `${s.done ? "[x] " : ""}${s.title.replace(/\|/g, "/")}`).join(" | ");
+  steps
+    .map(
+      (s) =>
+        `${s.done ? "[x] " : ""}${s.title.replace(/\|/g, "/")}${s.goal ? ` {${s.goal.current}/${s.goal.target}}` : ""}`,
+    )
+    .join(" | ");
 
 export function stepsFromText(text: unknown): TaskStep[] {
   return normalizeSteps(
@@ -66,7 +103,14 @@ export function stepsFromText(text: unknown): TaskStep[] {
       .split("|")
       .map((part) => {
         const m = /^\s*\[(x|X| )\]\s*/.exec(part);
-        return { title: m ? part.slice(m[0].length) : part, done: !!m && m[1] !== " " };
+        let title = m ? part.slice(m[0].length) : part;
+        const g = /\s*\{(\d+)\/(\d+)\}\s*$/.exec(title);
+        if (g) title = title.slice(0, g.index);
+        return {
+          title,
+          done: !!m && m[1] !== " ",
+          ...(g ? { goal: { current: Number(g[1]), target: Number(g[2]) } } : {}),
+        };
       }),
   );
 }

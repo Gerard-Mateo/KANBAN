@@ -160,7 +160,7 @@ export function TaskCardBody({
   /** Posición en la columna (0 = la más importante); sin ella no hay color de prioridad. */
   rank?: number | undefined;
   onGoalStep?: ((task: Task, delta: 1 | -1) => void) | undefined;
-  onStepToggle?: ((task: Task, stepId: string) => void) | undefined;
+  onStepToggle?: ((task: Task, stepId: string, delta?: 1 | -1) => void) | undefined;
   onAddStep?: ((task: Task) => void) | undefined;
 }) {
   const customTypes = useCustomTypes();
@@ -226,7 +226,7 @@ export function TaskCardBody({
         {task.steps?.length ? (
           <CardSteps
             steps={task.steps}
-            onToggle={onStepToggle && ((stepId) => onStepToggle(task, stepId))}
+            onStep={onStepToggle && ((stepId, delta) => onStepToggle(task, stepId, delta))}
             onAdd={onAddStep && (() => onAddStep(task))}
           />
         ) : null}
@@ -258,7 +258,7 @@ function SortableTaskCardInner({
   onSelect?: ((task: Task, e: React.MouseEvent) => void) | undefined;
   onOpen?: ((task: Task) => void) | undefined;
   onGoalStep?: ((task: Task, delta: 1 | -1) => void) | undefined;
-  onStepToggle?: ((task: Task, stepId: string) => void) | undefined;
+  onStepToggle?: ((task: Task, stepId: string, delta?: 1 | -1) => void) | undefined;
   onAddStep?: ((task: Task) => void) | undefined;
 }) {
   // La tarjeta que viaja es el DragOverlay, que sigue al puntero 1:1; aquí
