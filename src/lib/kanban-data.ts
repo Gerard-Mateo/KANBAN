@@ -9,6 +9,8 @@ export type MoveEvent = {
 export type Task = {
   id: string;
   title: string;
+  /** Notas largas de la tarea; en el tablero solo se ve el título y un icono. */
+  description?: string | undefined;
   createdAt?: number | undefined;
   type?: TagTone | undefined;
   history?: MoveEvent[] | undefined;

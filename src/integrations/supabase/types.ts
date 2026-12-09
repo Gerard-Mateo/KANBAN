@@ -224,6 +224,7 @@ export type Database = {
           column_id: string
           created_at: string
           day_order: Json
+          description: string
           goal_current: number
           goal_target: number | null
           history: Json
@@ -241,6 +242,7 @@ export type Database = {
           column_id: string
           created_at?: string
           day_order?: Json
+          description?: string
           goal_current?: number
           goal_target?: number | null
           history?: Json
@@ -258,6 +260,7 @@ export type Database = {
           column_id?: string
           created_at?: string
           day_order?: Json
+          description?: string
           goal_current?: number
           goal_target?: number | null
           history?: Json

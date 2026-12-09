@@ -32,6 +32,8 @@ async function migrate() {
     await pool.query("ALTER TABLE tasks ADD COLUMN redefinitions JSON NULL");
   if (!have.has("day_order")) await pool.query("ALTER TABLE tasks ADD COLUMN day_order JSON NULL");
   if (!have.has("steps")) await pool.query("ALTER TABLE tasks ADD COLUMN steps JSON NULL");
+  if (!have.has("description"))
+    await pool.query("ALTER TABLE tasks ADD COLUMN description TEXT NULL");
   // Espacio personal: una fila por cuenta (pendientes, regalos y apariencia).
   await pool.query(
     `CREATE TABLE IF NOT EXISTS personal_spaces (
@@ -67,10 +69,11 @@ async function saveBoard(userId, rows) {
         JSON.stringify(r.redefinitions ?? []),
         JSON.stringify(r.day_order ?? {}),
         JSON.stringify(r.steps ?? []),
+        r.description || null,
       ]);
     if (values.length) {
       await conn.query(
-        "INSERT INTO tasks (id, user_id, title, column_id, position, type, history, created_at, goal_target, goal_current, planned_days, redefinitions, day_order, steps) VALUES ?",
+        "INSERT INTO tasks (id, user_id, title, column_id, position, type, history, created_at, goal_target, goal_current, planned_days, redefinitions, day_order, steps, description) VALUES ?",
         [values],
       );
     }
@@ -87,7 +90,7 @@ const routes = {
   "GET /tasks": async () => {
     const [rows] = await pool.query(
       `SELECT id, title, column_id, position, type, history, created_at, goal_target, goal_current,
-              planned_days, redefinitions, day_order, steps
+              planned_days, redefinitions, day_order, steps, description
        FROM tasks ORDER BY position`,
     );
     return rows;

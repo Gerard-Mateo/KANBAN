@@ -35,6 +35,7 @@ type Row = {
   "Orden en el día": string;
   /** Pasos en orden, "[x] Crear cuenta | Datos de pago". */
   Pasos: string;
+  Descripción: string;
 };
 
 type MoveRow = {
@@ -83,6 +84,7 @@ export function boardRows(board: BoardState): Row[] {
           .map(([d, n]) => `${d}:${n}`)
           .join(", "),
         Pasos: stepsToText(task.steps ?? []),
+        Descripción: task.description ?? "",
       });
     }
   }
@@ -577,9 +579,11 @@ export async function parseBoardFile(file: File): Promise<ImportResult> {
       ),
     );
     const steps = stepsFromText(row["Pasos"]);
+    const description = String(row["Descripción"] ?? "").trim();
     const task: Task = {
       id: `${col[0]}${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
       title,
+      ...(description ? { description } : {}),
       ...(createdAt !== undefined ? { createdAt } : {}),
       ...(typeFromLabel(row["Tipo"]) ? { type: typeFromLabel(row["Tipo"])! } : {}),
       ...(history?.length ? { history: [...history] } : {}),

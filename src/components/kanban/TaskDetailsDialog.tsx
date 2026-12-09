@@ -139,6 +139,8 @@ export function TaskDetailsDialog({
           className="mb-4 w-full resize-none rounded-xl border border-border/70 bg-card/60 p-3 text-[15px] leading-relaxed text-card-foreground outline-none focus:border-accent/60"
         />
 
+        <DescriptionEditor key={task.id} value={task.description ?? ""} onSave={onSave} />
+
         {task.redefinitions?.length ? <PastDefinitions list={task.redefinitions} /> : null}
 
         <StepsEditor
@@ -238,6 +240,67 @@ export function TaskDetailsDialog({
           </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Notas libres de la tarea. Se guardan solas (al dejar de escribir, al salir
+ * del cuadro o al cerrar los detalles); el tablero solo muestra un icono. */
+function DescriptionEditor({
+  value,
+  onSave,
+}: {
+  value: string;
+  onSave: (patch: Partial<Task>) => void;
+}) {
+  const [text, setText] = useState(value);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const textRef = useRef(text);
+  const savedRef = useRef(value);
+  // Al cerrar, el onSave nuevo ya no sabe qué tarea era: se usa el último.
+  const saveRef = useRef(onSave);
+  useEffect(() => {
+    saveRef.current = onSave;
+  });
+
+  const flush = () => {
+    const next = textRef.current.trim() ? textRef.current.replace(/\s+$/, "") : "";
+    if (next === savedRef.current) return;
+    savedRef.current = next;
+    saveRef.current({ description: next || undefined });
+  };
+
+  useEffect(() => {
+    textRef.current = text;
+    const t = setTimeout(flush, 600);
+    return () => clearTimeout(t);
+  }, [text]);
+
+  useEffect(() => () => flush(), []);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const max = Math.round(window.innerHeight * 0.4);
+    el.style.height = `${Math.min(el.scrollHeight + 2, max)}px`;
+    el.style.overflowY = el.scrollHeight + 2 > max ? "auto" : "hidden";
+  }, [text]);
+
+  return (
+    <div className="mb-4">
+      <label className="mb-1 block text-xs font-medium uppercase tracking-wider text-muted-foreground">
+        Descripción <span className="normal-case tracking-normal opacity-70">(opcional)</span>
+      </label>
+      <textarea
+        ref={ref}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={flush}
+        rows={3}
+        placeholder="Contexto, enlaces, notas… (en el tablero solo se verá el título)"
+        className="w-full resize-none rounded-xl border border-border/70 bg-card/60 p-3 text-sm leading-relaxed text-card-foreground outline-none placeholder:text-muted-foreground/60 focus:border-accent/60"
+      />
     </div>
   );
 }

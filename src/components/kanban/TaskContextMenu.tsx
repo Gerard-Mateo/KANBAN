@@ -65,18 +65,25 @@ export function TaskContextMenu({
   if (!state) return null;
 
   const multi = selectedCount > 0;
-  const items = [
-    ...(onPomodoro
-      ? [{ label: "Iniciar pomodoro", icon: Timer, action: onPomodoro, danger: false }]
-      : []),
-    { label: "Ver detalles", icon: Info, action: onDetails, danger: false },
+  type Item = { label: string; icon: typeof Info; action: () => void; danger: boolean };
+  // Por grupos, de lo más usado a lo más delicado: crear, trabajar en la tarea,
+  // la selección y, al final y aparte, eliminar.
+  const create: Item[] = [
+    { label: "Nueva tarea debajo", icon: Plus, action: onAddBelow, danger: false },
     ...(onAddStep && !multi
       ? [{ label: "Añadir paso…", icon: ListChecks, action: onAddStep, danger: false }]
+      : []),
+  ];
+  const work: Item[] = [
+    { label: "Ver detalles", icon: Info, action: onDetails, danger: false },
+    ...(onPomodoro
+      ? [{ label: "Iniciar pomodoro", icon: Timer, action: onPomodoro, danger: false }]
       : []),
     ...(onRedefine
       ? [{ label: "Redefinir…", icon: History, action: onRedefine, danger: false }]
       : []),
-    { label: "Nueva tarea debajo", icon: Plus, action: onAddBelow, danger: false },
+  ];
+  const selection: Item[] = [
     ...(multi && onRename
       ? [
           {
@@ -110,6 +117,8 @@ export function TaskContextMenu({
     ...(multi && onClearSelection
       ? [{ label: "Quitar selección", icon: X, action: onClearSelection, danger: false }]
       : []),
+  ];
+  const remove: Item[] = [
     {
       label: multi ? `Eliminar ${selectedCount} seleccionada(s)` : "Eliminar tarea",
       icon: Trash2,
@@ -117,6 +126,7 @@ export function TaskContextMenu({
       danger: true,
     },
   ];
+  const groups = [create, work, selection, remove].filter((g) => g.length);
 
   return (
     <div
@@ -130,25 +140,30 @@ export function TaskContextMenu({
       }}
       className="glass-panel fixed z-50 w-60 origin-top-left animate-in fade-in zoom-in-95 rounded-md p-1.5"
     >
-      {items.map(({ label, icon: Icon, action, danger }) => (
-        <button
-          key={label}
-          type="button"
-          role="menuitem"
-          onClick={() => {
-            action();
-            onClose();
-          }}
-          className={
-            "flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm transition-colors " +
-            (danger
-              ? "text-destructive hover:bg-destructive/10"
-              : "text-card-foreground hover:bg-secondary")
-          }
-        >
-          <Icon className="size-4 shrink-0 opacity-80" />
-          {label}
-        </button>
+      {groups.map((group, gi) => (
+        <div key={gi} role="group">
+          {gi > 0 && <div role="separator" className="mx-1.5 my-1 h-px bg-border/70" />}
+          {group.map(({ label, icon: Icon, action, danger }) => (
+            <button
+              key={label}
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                action();
+                onClose();
+              }}
+              className={
+                "flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm transition-colors " +
+                (danger
+                  ? "text-destructive hover:bg-destructive/10"
+                  : "text-card-foreground hover:bg-secondary")
+              }
+            >
+              <Icon className="size-4 shrink-0 opacity-80" />
+              {label}
+            </button>
+          ))}
+        </div>
       ))}
     </div>
   );

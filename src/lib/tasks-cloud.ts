@@ -29,6 +29,7 @@ type TaskRow = {
   redefinitions?: unknown;
   day_order?: unknown;
   steps?: unknown;
+  description?: string | null;
 };
 
 async function fetchTaskRows(): Promise<TaskRow[]> {
@@ -64,6 +65,8 @@ export async function loadBoard(): Promise<BoardState> {
     if (Object.keys(dayOrder).length) task.dayOrder = dayOrder;
     const steps = normalizeSteps(row.steps);
     if (steps.length) task.steps = steps;
+    if (typeof row.description === "string" && row.description.trim())
+      task.description = row.description;
     board[col].push(task);
   }
   return board;
@@ -79,7 +82,7 @@ export async function countTasks(): Promise<number> {
 }
 
 // Columnas que llegaron con migraciones posteriores (metas, días del
-// calendario, redefiniciones, pasos): solo viajan si alguna tarea las usa, y si la
+// calendario, redefiniciones, pasos, descripción): solo viajan si alguna tarea las usa, y si la
 // nube aún no tiene la migración se guarda sin ellas en vez de fallar.
 const LATE_COLUMNS = [
   ["goal_target", "goal_current"],
@@ -87,6 +90,7 @@ const LATE_COLUMNS = [
   ["redefinitions"],
   ["day_order"],
   ["steps"],
+  ["description"],
 ] as const;
 
 /** Reemplaza el tablero completo del usuario en la nube. */
@@ -97,6 +101,7 @@ export async function saveBoard(userId: string, board: BoardState): Promise<void
   const hasRedefinitions = tasks.some((t) => t.redefinitions?.length);
   const hasDayOrder = tasks.some((t) => t.dayOrder && Object.keys(t.dayOrder).length);
   const hasSteps = tasks.some((t) => t.steps?.length);
+  const hasDescriptions = tasks.some((t) => t.description);
   let rows = COLUMNS.flatMap((col) =>
     board[col.id].map((task, index) => ({
       user_id: userId,
@@ -115,6 +120,7 @@ export async function saveBoard(userId: string, board: BoardState): Promise<void
         : {}),
       ...(hasDayOrder ? { day_order: (task.dayOrder ?? {}) as unknown as never } : {}),
       ...(hasSteps ? { steps: (task.steps ?? []) as unknown as never } : {}),
+      ...(hasDescriptions ? { description: task.description ?? "" } : {}),
     })),
   );
 

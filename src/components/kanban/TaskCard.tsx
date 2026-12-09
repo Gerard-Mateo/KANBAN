@@ -1,7 +1,7 @@
 import { memo } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Check, GripVertical, Minus, Plus, History } from "lucide-react";
+import { AlignLeft, Check, GripVertical, Minus, Plus, History } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { tagsForTask, type Task, type TaskGoal } from "@/lib/kanban-data";
 import { colorOf, typeChipStyle, useCustomTypes, type CustomType } from "@/lib/custom-types";
@@ -215,6 +215,19 @@ export function TaskCardBody({
               {task.redefinitions.length > 1 && ` ×${task.redefinitions.length}`}
             </span>
           ) : null}
+          {task.description && (
+            <span
+              title={
+                task.description.length > 280
+                  ? `${task.description.slice(0, 280).trimEnd()}…`
+                  : task.description
+              }
+              aria-label="Tiene descripción"
+              className="inline-flex items-center rounded-md px-1 py-0.5 text-muted-foreground"
+            >
+              <AlignLeft className="size-3.5" />
+            </span>
+          )}
         </div>
         {task.goal && (
           <GoalBar
