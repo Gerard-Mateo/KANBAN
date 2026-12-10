@@ -44,6 +44,25 @@ async function migrate() {
   );
 }
 let migrated;
+// Columnas que esta versión de la API guarda. La app las recibe al guardar y
+// avisa si manda algo que la API no conoce (p. ej. una API sin reiniciar).
+const TASK_COLUMNS = [
+  "id",
+  "user_id",
+  "title",
+  "column_id",
+  "position",
+  "type",
+  "history",
+  "created_at",
+  "goal_target",
+  "goal_current",
+  "planned_days",
+  "redefinitions",
+  "day_order",
+  "steps",
+  "description",
+];
 const toDate = (v) => (v ? new Date(v) : null);
 
 // Reemplaza el tablero completo, igual que saveBoard() con Supabase.
@@ -72,10 +91,7 @@ async function saveBoard(userId, rows) {
         r.description || null,
       ]);
     if (values.length) {
-      await conn.query(
-        "INSERT INTO tasks (id, user_id, title, column_id, position, type, history, created_at, goal_target, goal_current, planned_days, redefinitions, day_order, steps, description) VALUES ?",
-        [values],
-      );
+      await conn.query(`INSERT INTO tasks (${TASK_COLUMNS.join(", ")}) VALUES ?`, [values]);
     }
     await conn.commit();
   } catch (e) {
@@ -97,7 +113,7 @@ const routes = {
   },
   "PUT /tasks": async (body) => {
     await saveBoard(body.user_id, body.rows ?? []);
-    return { ok: true };
+    return { ok: true, columns: TASK_COLUMNS };
   },
   "GET /personal/:id": async (_body, userId) => {
     const [rows] = await pool.query("SELECT data FROM personal_spaces WHERE user_id = ?", [

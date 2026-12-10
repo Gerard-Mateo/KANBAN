@@ -179,6 +179,8 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
   const [loaded, setLoaded] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
+  // Campos que la base no aceptó en el último guardado (API vieja o sin migración).
+  const [unsynced, setUnsynced] = useState<string[]>([]);
   // Lo del arrastre vive en refs y en <BoardDragOverlay>: guardarlo en el
   // estado del tablero lo repintaba entero al agarrar y al soltar (el tirón).
   const draggingCard = useRef(false);
@@ -279,7 +281,10 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
     setSyncing(true);
     const timer = setTimeout(() => {
       saveBoard(userId, board)
-        .then(() => setSyncError(null))
+        .then((res) => {
+          setSyncError(null);
+          setUnsynced((prev) => (prev.join() === res.unsynced.join() ? prev : res.unsynced));
+        })
         .catch((e: unknown) => setSyncError(`No se pudo guardar: ${errorMessage(e)}`))
         .finally(() => setSyncing(false));
     }, 600);
@@ -1489,6 +1494,20 @@ export function Board({ userId, email }: { userId: string; email?: string | unde
           </div>
         </div>
       </header>
+
+      {unsynced.length > 0 && (
+        <div
+          role="alert"
+          className="border-b border-destructive/40 bg-destructive/10 px-4 py-2 text-center text-xs text-foreground sm:px-6"
+        >
+          ⚠ La base de datos no está guardando:{" "}
+          <span className="font-semibold">{unsynced.join(", ")}</span>. Quedan respaldados en este
+          navegador mientras tanto.{" "}
+          {USE_LOCAL_MYSQL
+            ? "La API de MySQL está corriendo con código viejo: reinicia `npm run dev:mysql`."
+            : "Falta aplicar la migración en la base de datos."}
+        </div>
+      )}
 
       <main className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6">
         <div className={tab === "board" ? undefined : "hidden"}>
